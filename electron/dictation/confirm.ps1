@@ -1,23 +1,32 @@
 param([string]$Culture = "de-DE", [int]$Seconds = 6)
 
-# Kurze Ja/Nein-Bestätigung über die Windows-Spracherkennung.
-# Ein kleines Regelvokabular ist deutlich treffsicherer als freies Diktat —
-# und es kann nicht versehentlich einen ganzen Satz als Bestätigung deuten.
+# Kurze Ja/Nein-Bestaetigung ueber die Windows-Spracherkennung.
+# Ein kleines Regelvokabular ist deutlich treffsicherer als freies Diktat -
+# und es kann nicht versehentlich einen ganzen Satz als Bestaetigung deuten.
 
 Add-Type -AssemblyName System.Speech
-$engine = $null
-$seconds = [Math]::Min(10, [Math]::Max(3, $Seconds))
 
-try {
-  if ($Culture) {
-    $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine ([System.Globalization.CultureInfo]::GetCultureInfo($Culture))
+# Node liest die Ausgabe als UTF-8 (siehe listen.ps1).
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $utf8
+$OutputEncoding = $utf8
+
+$seconds = [Math]::Min(10, [Math]::Max(3, $Seconds))
+$engine = $null
+
+if ($Culture) {
+  try {
+    $cultureInfo = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
+    $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine -ArgumentList $cultureInfo
+  } catch {
+    $engine = $null
   }
-} catch {
-  $engine = $null
 }
 
 if ($null -eq $engine) {
-  $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+  $payload = @{ ok = $false; error = "Die Windows-Spracherkennung (de-DE) ist nicht installiert. Installiere das deutsche Sprachpaket in den Windows-Einstellungen." }
+  $payload | ConvertTo-Json -Compress
+  exit 0
 }
 
 try {
@@ -30,6 +39,7 @@ try {
 
   $engine.LoadGrammar($grammar)
   $engine.SetInputToDefaultAudioDevice()
+  $engine.EndSilenceTimeout = [TimeSpan]::FromSeconds(0.9)
   $result = $engine.Recognize([TimeSpan]::FromSeconds($seconds))
 
   if ($null -ne $result -and $result.Text) {

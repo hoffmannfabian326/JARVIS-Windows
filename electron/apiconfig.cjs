@@ -78,6 +78,28 @@ function normalizeSecret(value) {
   return text;
 }
 
+/**
+ * Die Basis-URL gilt nur für den eigenen Anbieter. Gespeichert wird nur eine
+ * vollständige HTTP(S)-Adresse; ein alter Restwert soll den Modellaufruf nicht
+ * mehr mit ERR_INVALID_URL scheitern lassen.
+ */
+function normalizeBaseUrl(value) {
+  const text = String(value).trim();
+  if (!text) return '';
+  if (/[\r\n]/.test(text)) throw new Error('Die Basis-URL darf keine Zeilenumbrüche enthalten.');
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error('Die Basis-URL muss eine vollständige Adresse mit http:// oder https:// sein.');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('Die Basis-URL muss mit http:// oder https:// beginnen.');
+  }
+  if (!url.hostname) throw new Error('Die Basis-URL braucht einen Hostnamen.');
+  return url.href.replace(/\/+$/, '');
+}
+
 function write(updates) {
   fs.mkdirSync(path.dirname(envFile), { recursive: true });
 
@@ -134,7 +156,9 @@ function save(input = {}) {
   }
 
   take(input.model, 'AI_MODEL', 'text');
-  take(input.aiBase, 'AI_API_BASE', 'text');
+  if (input.aiBase !== undefined) {
+    updates.AI_API_BASE = input.aiBase === null ? null : normalizeBaseUrl(input.aiBase) || null;
+  }
   take(input.geminiKey, 'GEMINI_API_KEY');
   take(input.zaiKey, 'ZAI_API_KEY');
   take(input.customKey, 'AI_API_KEY');

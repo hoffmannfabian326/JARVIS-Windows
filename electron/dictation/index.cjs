@@ -9,11 +9,38 @@ const SCRIPTS = {
   paste: path.join(__dirname, 'paste.ps1'),
 };
 
-function run(command, args, timeoutMs) {
+const VOICE_READY = Buffer.from('{"ready":true}');
+
+/**
+ * Die PowerShell-Skripte liefern eine JSON-Zeile. BOM und vorgelagerte
+ * Warnungen werden toleriert; die letzte JSON-Zeile gewinnt.
+ */
+function parsePayload(raw) {
+  const text = String(raw ?? '').replace(/^\uFEFF/, '').trim();
+  if (!text) return null;
+  const lines = text.split(/\r?\n/);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index].replace(/^\uFEFF/, '').trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const parsed = JSON.parse(line);
+      // Die Bereitschaftsmeldung ist kein Ergebnis; nur Antworten mit "ok"
+      // zaehlen (alle Skripte liefern dieses Feld).
+      if (parsed && typeof parsed === 'object' && 'ok' in parsed) return parsed;
+    } catch {
+      /* weiter mit der vorherigen Zeile */
+    }
+  }
+  return null;
+}
+
+function run(command, args, timeoutMs, onReady) {
   return new Promise((resolve) => {
     const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let readyTail = Buffer.alloc(0);
+    let readyNotified = false;
     let settled = false;
 
     const finish = (result) => {
@@ -28,25 +55,35 @@ function run(command, args, timeoutMs) {
       finish({ ok: false, error: 'timeout' });
     }, timeoutMs);
 
+    // Erst am Ende als UTF-8 dekodieren: ein Umlaut kann sonst zwischen zwei
+    // Chunks liegen und als Ersatzzeichen ankommen.
     child.stdout.on('data', (chunk) => {
-      stdout += chunk.toString();
+      stdoutChunks.push(chunk);
+      if (!onReady || readyNotified) return;
+      // Das Marker-JSON ist ASCII, deshalb reicht ein Byte-Fenster ueber
+      // Chunkgrenzen. Es wird nur einmal ausgeloest.
+      readyTail = Buffer.concat([readyTail, chunk]);
+      if (readyTail.includes(VOICE_READY)) {
+        readyNotified = true;
+        onReady();
+        return;
+      }
+      if (readyTail.length > 128) readyTail = readyTail.subarray(readyTail.length - 128);
     });
     child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString();
+      stderrChunks.push(chunk);
     });
     child.on('error', (error) => finish({ ok: false, error: error.message }));
     child.on('close', () => {
-      const raw = stdout.trim();
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw.split('\n').pop());
-          finish(parsed);
-          return;
-        } catch {
-          /* kein JSON: Fallback unten */
-        }
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
+      const parsed = parsePayload(stdout);
+      if (parsed) {
+        finish(parsed);
+        return;
       }
-      finish({ ok: false, error: (stderr || raw || 'keine Antwort').slice(0, 200) });
+      const detail = stderr.trim() || stdout.trim() || 'keine Antwort';
+      finish({ ok: false, error: detail.slice(0, 240) });
     });
   });
 }
@@ -56,7 +93,7 @@ function available() {
 }
 
 /** Einmalige Diktataufnahme über die Windows-Spracherkennung (SAPI, offline). */
-async function listen({ culture = 'de-DE', seconds = 12 } = {}) {
+async function listen({ culture = 'de-DE', seconds = 12, onReady } = {}) {
   if (!available()) {
     return { ok: false, error: 'Diktat wird derzeit nur unter Windows unterstützt.' };
   }
@@ -76,6 +113,7 @@ async function listen({ culture = 'de-DE', seconds = 12 } = {}) {
       String(timeout),
     ],
     (timeout + 8) * 1000,
+    onReady,
   );
 }
 
@@ -135,4 +173,4 @@ async function typeText(text) {
   return { ok: false, error: result.error || 'xdotool nicht verfügbar' };
 }
 
-module.exports = { available, listen, confirm, typeText };
+module.exports = { available, listen, confirm, typeText, parsePayload, run };

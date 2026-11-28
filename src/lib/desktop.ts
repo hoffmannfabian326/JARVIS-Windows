@@ -478,6 +478,7 @@ export interface DesktopBridge {
   readClipboard?: () => Promise<ClipboardText>;
   voiceCommand?: (options?: { culture?: string }) => Promise<VoiceCapture>;
   voiceConfirm?: (options?: { culture?: string }) => Promise<VoiceCapture>;
+  onVoiceReady?: (callback: () => void) => () => void;
   sttStatus?: () => Promise<SttStatus>;
   sttStart?: () => Promise<SttStartResult>;
   sttStop?: () => Promise<SttStatus>;

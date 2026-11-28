@@ -1528,7 +1528,14 @@ ipcMain.handle('jarvis:dictate', (_event, options) =>
 ipcMain.handle('jarvis:typeText', (_event, text) => dictation.typeText(text));
 ipcMain.handle('jarvis:voiceCommand', (_event, options) =>
   withWakePaused(() =>
-    dictation.listen({ culture: options?.culture || 'de-DE', seconds: 10 }),
+    // Genug Zeit fuer einen Satz mit kurzen Pausen; das Skript beendet
+    // die Aufnahme frueher, sobald wirklich Stille bleibt. Der Bereitschafts-
+    // meldung folgt die Oberflaeche erst nach dem echten Aufnahmestart.
+    dictation.listen({
+      culture: options?.culture || 'de-DE',
+      seconds: 15,
+      onReady: () => sendToWin('jarvis:voice-ready'),
+    }),
   ),
 );
 

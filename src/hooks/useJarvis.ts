@@ -238,6 +238,9 @@ export function useJarvis() {
   const localStreamRef = useRef<MediaStream | null>(null);
   const localStartingRef = useRef(false);
   const localSessionRef = useRef<{ timer: ReturnType<typeof setTimeout>; last: string } | null>(null);
+  // SAPI meldet erst nach dem echten Aufnahmestart Bereitschaft; nur dann
+  // darf "Ich höre" erscheinen, damit die ersten Wörter nicht verloren gehen.
+  const voiceNoticeRef = useRef(false);
   const startLocalRef = useRef<(silent?: boolean) => Promise<boolean>>(async () => false);
   const finishLocalRef = useRef<(text: string) => void>(() => {});
   const stopLocalRef = useRef<(cancel: boolean) => void>(() => {});
@@ -1731,6 +1734,18 @@ export function useJarvis() {
     };
   }, [failLocal]);
 
+  // SAPI schreibt das Signal erst, nachdem das Mikrofon wirklich aufnimmt.
+  // Erst dann ist der Hinweis "Ich höre" ehrlich und die ersten Wörter sind
+  // nicht mehr vor dem Start verloren.
+  useEffect(() => {
+    const desktop = getDesktop();
+    if (!desktop?.onVoiceReady) return undefined;
+    return desktop.onVoiceReady(() => {
+      if (!voiceNoticeRef.current) return;
+      setNotice('Ich höre — sprich jetzt deinen Befehl.');
+    });
+  }, []);
+
   /**
    * Startet eine lokale Streaming-Sitzung. false heißt: SAPI übernehmen.
    * `silent` ist die stille Aufnahme für Barge-in: keine Meldungen, kein
@@ -1822,6 +1837,7 @@ export function useJarvis() {
 
   const captureVoiceCommand = useCallback(async (silent = false) => {
     if (localSessionRef.current) return;
+    voiceNoticeRef.current = false;
     if (busyRef.current && !speakingRef.current) {
       flashNotice('Ich verarbeite noch den letzten Befehl.');
       return;
@@ -1837,9 +1853,12 @@ export function useJarvis() {
     }
     changeMode('woken');
     // Die stille Variante läuft im Nachfrage-Fenster; den Hinweis zeigt dort
-    // bereits die Oberfläche selbst.
-    if (!silent) setNotice('Ich höre — sprich jetzt deinen Befehl.');
+    // bereits die Oberfläche selbst. Bei SAPI kommt "Ich höre" erst mit dem
+    // Bereitschaftssignal aus dem Hauptprozess, nicht schon beim Start.
+    voiceNoticeRef.current = !silent;
+    if (!silent) setNotice('Mikrofon wird geöffnet …');
     const result = await desktop.voiceCommand({ culture: settingsRef.current.lang || 'de-DE' });
+    voiceNoticeRef.current = false;
     setNotice(null);
     if (!result.ok) {
       clearFollowUp();

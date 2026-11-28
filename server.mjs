@@ -59,6 +59,7 @@ const PROVIDERS = {
     name: 'Gemini',
     key: 'GEMINI_API_KEY',
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    baseEnv: 'GEMINI_BASE_URL',
     model: 'gemini-4-hydrogen',
     vision: 'gemini-4-hydrogen',
     // Hydrogen denkt vor der Antwort. Die höchste Denkstufe hilft bei
@@ -71,6 +72,7 @@ const PROVIDERS = {
     name: 'Z.ai',
     key: 'ZAI_API_KEY',
     base: 'https://api.z.ai/api/paas/v4',
+    baseEnv: 'ZAI_BASE_URL',
     model: 'glm-4-flash',
     vision: '',
   },
@@ -128,6 +130,8 @@ function providerConfig(id, read) {
   }
 
   if (id === 'custom') {
+    // AI_API_BASE gehört ausschließlich zum eigenen Anbieter. Gemini/Z.ai
+    // nutzen ihre Standardadresse oder GEMINI_BASE_URL/ZAI_BASE_URL.
     const key = read('AI_API_KEY');
     const base = read('AI_API_BASE');
     if (!key || !base) return null;
@@ -147,11 +151,12 @@ function providerConfig(id, read) {
   const key = read(preset.key);
   if (!key) return null;
   const model = read('AI_MODEL') || preset.model;
+  const base = (preset.baseEnv ? read(preset.baseEnv) : '') || preset.base;
   return {
     providerId: id,
     provider: preset.name,
     key,
-    base: (read('AI_API_BASE') || preset.base).replace(/\/+$/, ''),
+    base: base.replace(/\/+$/, ''),
     model,
     vision: read('AI_VISION_MODEL') || preset.vision || '',
     ...presetTuning(id, model),

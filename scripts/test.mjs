@@ -84,6 +84,27 @@ await test('apiconfig akzeptiert Ollama als Anbieter', () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+await test('apiconfig validiert die Basis-URL vor dem Speichern', () => {
+  const dir = tempDir('jarvis-env-');
+  const file = join(dir, '.env');
+  const api = require('../electron/apiconfig.cjs');
+  api.configure(file);
+
+  api.save({ aiBase: '  https://api.example.com/v1/  ' });
+  assert.equal(api.state().aiBase, 'https://api.example.com/v1');
+  assert.match(readFileSync(file, 'utf8'), /AI_API_BASE=https:\/\/api\.example\.com\/v1/);
+
+  assert.throws(() => api.save({ aiBase: 'api.example.com/v1' }), /http/);
+  assert.throws(() => api.save({ aiBase: 'ftp://api.example.com/v1' }), /http/);
+  assert.throws(() => api.save({ aiBase: 'http://' }), /http/);
+  // Ein abgelehnter Wert darf den gespeicherten Wert nicht verändern.
+  assert.equal(api.state().aiBase, 'https://api.example.com/v1');
+
+  api.save({ aiBase: '' });
+  assert.equal(api.state().aiBase, '');
+  rmSync(dir, { recursive: true, force: true });
+});
+
 /* ---------------------------------------------------------- Fehlerprogramm */
 
 await test('diagnostics maskiert Geheimnisse und schreibt ein Protokoll', () => {
@@ -671,7 +692,7 @@ await test('Bildfrage erreicht das Bildmodell und liefert eine Antwort', async (
       ...process.env,
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
       AI_VISION_MODEL: 'test-vision',
     },
@@ -747,7 +768,7 @@ await test('Gemini bekommt hohe Denkstufe und ein eigenes Ausgabelimit', async (
       ...process.env,
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: '',
       AI_VISION_MODEL: '',
     },
@@ -830,7 +851,7 @@ await test('Werkzeug-Aufruf geht an den Client und die Antwort kommt zurück', a
       ...process.env,
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -933,7 +954,7 @@ await test('Explizite Suche liefert Treffer und Quellen an die Antwort', async (
       ...process.env,
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
       SEARCH_PROVIDER: 'searxng',
       SEARXNG_URL: `http://127.0.0.1:${mockPort}`,
@@ -1079,7 +1100,7 @@ await test('Antworten werden als SSE gestreamt', async () => {
       ...process.env,
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -1178,7 +1199,7 @@ await test('Gestreamte Werkzeug-Fragmente werden zusammengesetzt', async () => {
       ...process.env,
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -1373,7 +1394,7 @@ await test('Proxy meldet einen abgelehnten Key als auth statt als Netzfehler', a
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
       JARVIS_DATA_DIR: dir,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -1429,7 +1450,7 @@ await test('Proxy meldet einen Anbieter-502 als upstream statt als Netzfehler', 
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
       JARVIS_DATA_DIR: dir,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -1479,7 +1500,7 @@ await test('Proxy erkennt einen echten Verbindungsfehler weiterhin als Netzfehle
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
       JARVIS_DATA_DIR: dir,
-      AI_API_BASE: `http://127.0.0.1:${closedPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${closedPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -1689,7 +1710,7 @@ await test('Sprachmodell-Live-Test prüft einen echten Modellaufruf', async () =
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
       JARVIS_DATA_DIR: dir,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -1746,6 +1767,142 @@ await test('Sprachmodell-Live-Test prüft einen echten Modellaufruf', async () =
   }
 });
 
+await test('Alter AI_API_BASE-Restwert blockiert Gemini und Z.AI nicht', async () => {
+  const urls = [];
+  const gemini = createServer((req, res) => {
+    req.resume();
+    urls.push(`gemini:${req.url}`);
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'invalid api key' } }));
+  });
+  const zai = createServer((req, res) => {
+    req.resume();
+    urls.push(`zai:${req.url}`);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { content: 'Z.AI antwortet.' } }] }));
+  });
+  await new Promise((resolve) => gemini.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => zai.listen(0, '127.0.0.1', resolve));
+
+  const dir = tempDir('jarvis-stale-base-');
+  const envFile = join(dir, '.env');
+  writeFileSync(
+    envFile,
+    'AI_PROVIDER=gemini\nGEMINI_API_KEY=test-key\nZAI_API_KEY=test-key\nAI_API_BASE=https://rest.example.invalid/v1\n',
+  );
+  const port = 25000 + Math.floor(Math.random() * 200);
+
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      JARVIS_ENV_FILE: envFile,
+      JARVIS_DATA_DIR: dir,
+      GEMINI_BASE_URL: `http://127.0.0.1:${gemini.address().port}`,
+      ZAI_BASE_URL: `http://127.0.0.1:${zai.address().port}`,
+      AI_MODEL: 'test-model',
+      OLLAMA_BASE_URL: 'http://127.0.0.1:1',
+    },
+    stdio: 'ignore',
+  });
+
+  try {
+    let health = null;
+    for (let attempt = 0; attempt < 40 && !health; attempt += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (response.ok) health = await response.json();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(health, 'Server wurde nicht erreichbar');
+    assert.equal(health.provider, 'Gemini');
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/model-test`, { method: 'POST' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    assert.equal(result.providerId, 'zai');
+    assert.deepEqual(result.tried, ['gemini', 'zai']);
+    // Beide Anfragen gingen an die jeweilige Anbieter-Adresse, nicht an den Restwert.
+    assert.deepEqual(urls, ['gemini:/chat/completions', 'zai:/chat/completions']);
+  } finally {
+    child.kill();
+    gemini.close();
+    zai.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('AI_API_BASE gilt weiterhin für den eigenen Anbieter', async () => {
+  let seen = null;
+  const mock = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      seen = { url: req.url, body: raw ? JSON.parse(raw) : null };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Eigener Anbieter antwortet.' } }] }));
+    });
+  });
+  await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.address().port;
+
+  const dir = tempDir('jarvis-custom-base-');
+  const envFile = join(dir, '.env');
+  writeFileSync(
+    envFile,
+    `AI_API_KEY=test-custom\nAI_API_BASE=http://127.0.0.1:${mockPort}\nAI_MODEL=test-model\n`,
+  );
+  const port = 25200 + Math.floor(Math.random() * 200);
+
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      JARVIS_ENV_FILE: envFile,
+      JARVIS_DATA_DIR: dir,
+      AI_PROVIDER: '',
+      GEMINI_API_KEY: '',
+      ZAI_API_KEY: '',
+      OLLAMA_BASE_URL: 'http://127.0.0.1:1',
+    },
+    stdio: 'ignore',
+  });
+
+  try {
+    let health = null;
+    for (let attempt = 0; attempt < 40 && !health; attempt += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (response.ok) health = await response.json();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(health, 'Server wurde nicht erreichbar');
+    assert.equal(health.provider, 'Eigener Anbieter');
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/model-test`, { method: 'POST' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    assert.equal(result.providerId, 'custom');
+    assert.equal(result.answer, 'Eigener Anbieter antwortet.');
+    assert.equal(seen.url, '/chat/completions');
+    assert.equal(seen.body.model, 'test-model');
+  } finally {
+    child.kill();
+    mock.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 await test('Live-Test nennt den zuletzt versuchten Anbieter', async () => {
   let calls = 0;
   const mock = createServer((req, res) => {
@@ -1774,7 +1931,8 @@ await test('Live-Test nennt den zuletzt versuchten Anbieter', async () => {
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
       JARVIS_DATA_DIR: dir,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      ZAI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
       OLLAMA_BASE_URL: 'http://127.0.0.1:1',
     },
@@ -1847,7 +2005,7 @@ await test('Zwischenablage, Gedächtnis-Extraktion und Zusammenfassung', async (
       PORT: String(port),
       JARVIS_ENV_FILE: envFile,
       JARVIS_DATA_DIR: dir,
-      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      GEMINI_BASE_URL: `http://127.0.0.1:${mockPort}`,
       AI_MODEL: 'test-model',
     },
     stdio: 'ignore',
@@ -1935,6 +2093,55 @@ await test('Zwischenablage, Gedächtnis-Extraktion und Zusammenfassung', async (
     mock.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+await test('Sprachausgabe aus PowerShell bleibt UTF-8 und wird vollständig gelesen', () => {
+  const { parsePayload } = require('../electron/dictation/index.cjs');
+  const buffer = Buffer.from(
+    '\uFEFF{"ok":true,"text":"Stelle für fünf Minuten einen Timer"}\r\n',
+    'utf8',
+  );
+  const parsed = parsePayload(buffer.toString('utf8'));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.text, 'Stelle für fünf Minuten einen Timer');
+  assert.equal(parsePayload('Warnung\r\n{"ok":true,"text":"Grüße"}\r\n')?.text, 'Grüße');
+  assert.equal(parsePayload('kein json'), null);
+  assert.equal(parsePayload('{"ready":true}'), null, 'Bereitschaft ist kein Ergebnis');
+  assert.equal(parsePayload('{"ready":true}\n{"ok":true,"text":"Hallo"}')?.text, 'Hallo');
+
+  for (const name of ['listen.ps1', 'confirm.ps1', 'paste.ps1']) {
+    const script = readFileSync(join(root, 'electron', 'dictation', name), 'utf8');
+    assert.match(script, /\[Console\]::OutputEncoding = \$utf8/, `${name}: Ausgabe muss UTF-8 sein`);
+    assert.match(script, /\$OutputEncoding = \$utf8/, `${name}: Ausgabe muss UTF-8 sein`);
+  }
+
+  const listen = readFileSync(join(root, 'electron', 'dictation', 'listen.ps1'), 'utf8');
+  assert.match(listen, /\$parts \+= \$result\.Text/, 'SAPI muss mehrere Saetze sammeln');
+  assert.match(listen, /EndSilenceTimeout/, 'SAPI muss nach einer Pause weiterhoeren');
+  assert.match(listen, /nicht installiert/, 'fehlende de-DE-Erkennung darf nicht still ersetzt werden');
+  assert.match(
+    listen,
+    /SetInputToDefaultAudioDevice\(\)[\s\S]*\{"ready":true\}[\s\S]*Recognize/,
+    'Bereitschaft muss nach dem Aufnahmestart gemeldet werden',
+  );
+});
+
+await test('SAPI-Bereitschaft wird auch bei geteilten Chunks erkannt', async () => {
+  const { run } = require('../electron/dictation/index.cjs');
+  let readyCalls = 0;
+  const script = `
+    process.stdout.write('{"ready":');
+    setTimeout(() => {
+      process.stdout.write('true}\\n');
+      process.stdout.write(JSON.stringify({ ok: true, text: 'Grüße' }) + '\\n');
+    }, 30);
+  `;
+  const result = await run(process.execPath, ['-e', script], 5000, () => {
+    readyCalls += 1;
+  });
+  assert.equal(readyCalls, 1);
+  assert.equal(result.ok, true);
+  assert.equal(result.text, 'Grüße');
 });
 
 await test('Lokale STT-Session liefert Zwischentexte und endet am Endpoint', () => {

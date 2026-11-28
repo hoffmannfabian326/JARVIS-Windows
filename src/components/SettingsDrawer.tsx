@@ -334,7 +334,8 @@ const TOOL_LABELS: Record<string, string> = {
           </label>
           <p className="field-hint">
             Die Geräteliste füllt sich, sobald Jarvis einmal Zugriff auf das Mikrofon hatte. Der Browser fragt beim
-            Start nach der Erlaubnis.
+            Start nach der Erlaubnis. Die Windows-Spracherkennung (SAPI) nutzt das Standardmikrofon aus den
+            Windows-Einstellungen; die Auswahl hier gilt für die lokale Erkennung.
           </p>
         </section>
 
@@ -668,15 +669,19 @@ const TOOL_LABELS: Record<string, string> = {
 
               <label className="field">
                 <span>
-                  Basis-URL <b>optional</b>
+                  Basis-URL <b>nur eigener Anbieter</b>
                 </span>
                 <input
                   type="text"
                   value={aiBase}
-                  placeholder="Standard des Anbieters"
+                  placeholder="https://api.example.com/v1"
                   onChange={(event) => setAiBase(event.target.value)}
                 />
               </label>
+              <p className="field-hint">
+                Gilt nur zusammen mit <code>AI_API_KEY</code>. Gemini, Z.AI und Ollama nutzen ihre
+                Standardadresse. Bitte vollständig mit <code>http://</code> oder <code>https://</code> angeben.
+              </p>
 
               <button type="button" className="ghost-button" onClick={submitApi} disabled={apiBusy}>
                 {apiBusy ? 'Speichere …' : 'Zugangsdaten speichern'}

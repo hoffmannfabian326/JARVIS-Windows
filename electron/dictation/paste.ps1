@@ -2,6 +2,11 @@ param([string]$Base64)
 
 Add-Type -AssemblyName System.Windows.Forms
 
+# Node liest die Ausgabe als UTF-8 (siehe listen.ps1).
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $utf8
+$OutputEncoding = $utf8
+
 $text = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Base64))
 $previous = $null
 

@@ -40,6 +40,11 @@ contextBridge.exposeInMainWorld('jarvisDesktop', {
   readClipboard: () => ipcRenderer.invoke('jarvis:clipboardRead'),
   voiceCommand: (options) => ipcRenderer.invoke('jarvis:voiceCommand', options ?? {}),
   voiceConfirm: (options) => ipcRenderer.invoke('jarvis:voiceConfirm', options ?? {}),
+  onVoiceReady(callback) {
+    const listener = () => callback();
+    ipcRenderer.on('jarvis:voice-ready', listener);
+    return () => ipcRenderer.removeListener('jarvis:voice-ready', listener);
+  },
   sttStatus: () => ipcRenderer.invoke('jarvis:sttStatus'),
   sttStart: () => ipcRenderer.invoke('jarvis:sttStart'),
   sttStop: () => ipcRenderer.invoke('jarvis:sttStop'),

@@ -104,10 +104,11 @@ class SherpaStt {
         decodingMethod: 'greedy_search',
         maxActivePaths: 4,
         enableEndpoint: true,
-        // Nach etwa einer Sekunde Stille ist ein Befehl zu Ende; ohne
-        // Nicht-Sprache endet nur die Stille und wird zurückgesetzt.
-        rule1MinTrailingSilence: 1.2,
-        rule2MinTrailingSilence: 1,
+        // Etwas laenger warten: ein Satz mit kurzer Pause soll nicht in zwei
+        // Befehle zerfallen. Ohne Nicht-Sprache endet nur die Stille und wird
+        // zurueckgesetzt.
+        rule1MinTrailingSilence: 1.8,
+        rule2MinTrailingSilence: 1.5,
         rule3MinUtteranceLength: 20,
       });
       this.reason = '';
