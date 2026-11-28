@@ -172,9 +172,36 @@ export default function ReactorCore({ mode, analyser, onActivate }: Props) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.6);
+    // 1.25 statt 1.6: Der Kern ist weich gezeichnet, der Unterschied fällt
+    // kaum auf, spart aber rund 40 % der Pixelarbeit.
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     let width = 0;
     let height = 0;
+    let baseGrad: CanvasGradient | null = null;
+    let smokeGrad: CanvasGradient | null = null;
+    let vignetteGrad: CanvasGradient | null = null;
+
+    // Verläufe hängen nur von der Größe ab. Einmal pro Resize bauen statt
+    // in jedem Frame — das war ein großer Posten auf der CPU.
+    const buildGradients = () => {
+      const R = Math.min(width, height) * 0.355;
+      baseGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 1.7);
+      baseGrad.addColorStop(0, 'rgba(44, 18, 5, 0.42)');
+      baseGrad.addColorStop(0.55, 'rgba(18, 8, 3, 0.34)');
+      baseGrad.addColorStop(0.82, 'rgba(10, 5, 2, 0.16)');
+      baseGrad.addColorStop(1, 'rgba(4, 2, 1, 0)');
+
+      smokeGrad = ctx.createRadialGradient(R * 0.4, 0, 0, R * 0.4, 0, R * 0.95);
+      smokeGrad.addColorStop(0, 'rgba(255, 120, 30, 0.055)');
+      smokeGrad.addColorStop(0.55, 'rgba(190, 70, 14, 0.03)');
+      smokeGrad.addColorStop(1, 'rgba(120, 40, 8, 0)');
+
+      vignetteGrad = ctx.createRadialGradient(0, 0, R * 0.55, 0, 0, R * 1.72);
+      vignetteGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vignetteGrad.addColorStop(0.62, 'rgba(6, 3, 1, 0.1)');
+      vignetteGrad.addColorStop(0.88, 'rgba(5, 2, 1, 0.5)');
+      vignetteGrad.addColorStop(1, 'rgba(4, 2, 1, 0)');
+    };
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -182,7 +209,9 @@ export default function ReactorCore({ mode, analyser, onActivate }: Props) {
       height = Math.max(1, rect.height);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
+      // canvas.width setzt den Kontext zurück, deshalb erst danach aufbauen.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      buildGradients();
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -192,17 +221,32 @@ export default function ReactorCore({ mode, analyser, onActivate }: Props) {
     const warm = glowSprite('rgba(255, 214, 150, 0.9)', 'rgba(255, 120, 28, 0.45)');
     const deep = glowSprite('rgba(255, 170, 80, 0.6)', 'rgba(210, 70, 12, 0.28)');
 
-    const belt = buildRing(230, 0.94, 0.2, 17);
-    const dust = buildEmbers(46, 1.1, 1.45, 41);
-    const streaks = buildStreaks(26, 101);
-    const flares = buildFlares(9, 707);
+    // Weniger Partikel als zuvor: sichtbar fast identisch, aber deutlich
+    // weniger drawImage-Aufrufe pro Frame.
+    const belt = buildRing(150, 0.94, 0.2, 17);
+    const dust = buildEmbers(32, 1.1, 1.45, 41);
+    const streaks = buildStreaks(18, 101);
+    const flares = buildFlares(7, 707);
 
     const wave = new Uint8Array(256).fill(128);
     let level = 0;
     let previous = performance.now();
     let frame = 0;
+    let lastPaint = 0;
+    // 30 fps reichen für eine ruhige Glut und halbieren die Rechenzeit.
+    const FRAME_MS = 1000 / 30;
 
     const draw = (timestamp: number) => {
+      // Verstecktes Fenster: Schleife anhalten, bis es wieder sichtbar ist.
+      if (document.hidden) {
+        frame = 0;
+        return;
+      }
+      if (timestamp - lastPaint < FRAME_MS) {
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+      lastPaint = timestamp;
       const delta = Math.min(0.06, (timestamp - previous) / 1000);
       previous = timestamp;
       const tempo = mode === 'thinking' ? 1.35 : mode === 'speaking' ? 1 : mode === 'off' ? 0.55 : 0.8;
@@ -233,12 +277,7 @@ export default function ReactorCore({ mode, analyser, onActivate }: Props) {
       ctx.translate(cx, cy);
 
       // Dunkle Scheibe unter dem Feuer, damit der Ring auf dem Panel steht.
-      const base = ctx.createRadialGradient(0, 0, 0, 0, 0, R * 1.7);
-      base.addColorStop(0, 'rgba(44, 18, 5, 0.42)');
-      base.addColorStop(0.55, 'rgba(18, 8, 3, 0.34)');
-      base.addColorStop(0.82, 'rgba(10, 5, 2, 0.16)');
-      base.addColorStop(1, 'rgba(4, 2, 1, 0)');
-      ctx.fillStyle = base;
+      ctx.fillStyle = baseGrad ?? 'rgba(18, 8, 3, 0.3)';
       ctx.beginPath();
       ctx.arc(0, 0, R * 1.7, 0, TAU);
       ctx.fill();
@@ -247,11 +286,7 @@ export default function ReactorCore({ mode, analyser, onActivate }: Props) {
       for (let i = 0; i < 2; i += 1) {
         ctx.save();
         ctx.rotate(phase * (0.04 + i * 0.026) + i * 1.7);
-        const smoke = ctx.createRadialGradient(R * 0.4, 0, 0, R * 0.4, 0, R * 0.95);
-        smoke.addColorStop(0, 'rgba(255, 120, 30, 0.055)');
-        smoke.addColorStop(0.55, 'rgba(190, 70, 14, 0.03)');
-        smoke.addColorStop(1, 'rgba(120, 40, 8, 0)');
-        ctx.fillStyle = smoke;
+        ctx.fillStyle = smokeGrad ?? 'rgba(255, 120, 30, 0.04)';
         ctx.beginPath();
         ctx.ellipse(R * 0.4, 0, R * 0.95, R * 0.62, 0.4 + i * 0.3, 0, TAU);
         ctx.fill();
@@ -363,12 +398,7 @@ export default function ReactorCore({ mode, analyser, onActivate }: Props) {
       // Vignette: das Feuer läuft am Rand ins Dunkel aus, als Kreis, damit
       // kein dunkler Kasten über dem Raster liegt.
       ctx.globalCompositeOperation = 'source-over';
-      const vignette = ctx.createRadialGradient(0, 0, R * 0.55, 0, 0, R * 1.72);
-      vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      vignette.addColorStop(0.62, 'rgba(6, 3, 1, 0.1)');
-      vignette.addColorStop(0.88, 'rgba(5, 2, 1, 0.5)');
-      vignette.addColorStop(1, 'rgba(4, 2, 1, 0)');
-      ctx.fillStyle = vignette;
+      ctx.fillStyle = vignetteGrad ?? 'rgba(5, 2, 1, 0.35)';
       ctx.beginPath();
       ctx.arc(0, 0, R * 1.72, 0, TAU);
       ctx.fill();
@@ -377,9 +407,27 @@ export default function ReactorCore({ mode, analyser, onActivate }: Props) {
       frame = requestAnimationFrame(draw);
     };
 
-    frame = requestAnimationFrame(draw);
+    const start = () => {
+      if (frame) return;
+      previous = performance.now();
+      lastPaint = 0;
+      frame = requestAnimationFrame(draw);
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        return;
+      }
+      start();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+
     return () => {
-      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
     };
   }, [analyser, mode]);

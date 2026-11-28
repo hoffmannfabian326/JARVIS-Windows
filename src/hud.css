@@ -1275,6 +1275,243 @@ body {
   color: rgba(255, 190, 120, 0.85);
 }
 
+/* Einstellungen als Modulkarten — dieselbe Sprache wie die Kacheln im
+   Hauptmenü: Icon, Titel, Unterzeile, feine Amber-Kanten. */
+
+.drawer-section {
+  position: relative;
+  margin: 0 0 12px;
+  padding: 15px 14px 14px;
+  border: 1px solid rgba(255, 150, 60, 0.18);
+  border-bottom: 1px solid rgba(255, 150, 60, 0.18);
+  background:
+    linear-gradient(180deg, rgba(48, 24, 9, 0.5), rgba(8, 4, 2, 0.86)),
+    repeating-linear-gradient(90deg, rgba(255, 170, 90, 0.04) 0 1px, transparent 1px 9px);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  box-shadow: inset 0 0 30px rgba(255, 120, 20, 0.04);
+}
+
+.drawer-section::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 42%;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255, 180, 110, 0.7), transparent);
+  pointer-events: none;
+}
+
+.drawer-section-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 13px;
+}
+
+.drawer-section-icon {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 170, 90, 0.34);
+  background: linear-gradient(180deg, rgba(74, 36, 12, 0.75), rgba(14, 7, 3, 0.9));
+  color: var(--cyan);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  box-shadow: inset 0 0 16px rgba(255, 140, 40, 0.1);
+}
+
+.drawer-section-icon svg {
+  width: 21px;
+  height: 21px;
+  filter: drop-shadow(0 0 6px rgba(255, 138, 31, 0.35));
+}
+
+.drawer-section-title {
+  min-width: 0;
+}
+
+.drawer-section-title h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #ffe4c2;
+}
+
+.drawer-section-title span {
+  display: block;
+  margin-top: 3px;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Statuszeilen in den Karten bekommen einen Amber-Faden wie im HUD. */
+.drawer-section .kv {
+  margin-bottom: 2px;
+  padding: 5px 8px;
+  border-left: 1px solid rgba(255, 150, 60, 0.28);
+  background: linear-gradient(90deg, rgba(255, 140, 40, 0.045), transparent);
+}
+
+/* ------------------------------------------------------- Tastenaufnahme */
+
+.hotkey-card {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: rgba(10, 5, 2, 0.55);
+  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.hotkey-card.is-recording {
+  border-color: var(--cyan-soft);
+  box-shadow: 0 0 0 1px rgba(255, 138, 31, 0.16), 0 0 26px rgba(255, 120, 20, 0.14);
+}
+
+.hotkey-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hotkey-card-head strong {
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.hotkey-status {
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+  font-size: 7px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.hotkey-status.is-ok {
+  color: #8df0b0;
+  border-color: rgba(95, 224, 138, 0.4);
+}
+
+.hotkey-status.is-busy {
+  color: var(--warn);
+  border-color: rgba(255, 90, 60, 0.4);
+}
+
+.hotkey-status.is-pending {
+  color: var(--gold);
+  border-color: rgba(255, 196, 107, 0.45);
+}
+
+.hotkey-card-copy {
+  margin: 6px 0 0;
+  font-size: 9px;
+  line-height: 1.6;
+  color: var(--dim-soft);
+}
+
+.hotkey-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  min-height: 33px;
+}
+
+.hotkey-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hotkey-keys kbd {
+  min-width: 31px;
+  padding: 7px 9px 8px;
+  border: 1px solid rgba(255, 170, 90, 0.4);
+  border-bottom-width: 3px;
+  background: linear-gradient(180deg, rgba(72, 34, 11, 0.85), rgba(14, 7, 3, 0.95));
+  color: var(--gold);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-shadow: 0 0 10px rgba(255, 150, 40, 0.4);
+}
+
+.hotkey-plus {
+  color: var(--dim);
+  font-size: 10px;
+}
+
+.hotkey-listening {
+  color: var(--cyan);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  animation: pulse 1.4s var(--ease) infinite;
+}
+
+.hotkey-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.hotkey-actions button {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 140, 40, 0.06);
+  color: var(--cyan);
+  font-family: inherit;
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.hotkey-actions button:hover {
+  background: rgba(255, 140, 40, 0.14);
+  border-color: var(--cyan-soft);
+}
+
+.hotkey-card.is-recording .hotkey-actions .hotkey-record {
+  background: rgba(255, 140, 40, 0.18);
+}
+
+.hotkey-reset {
+  flex: 0 0 auto !important;
+}
+
+.hotkey-hint {
+  margin: 9px 0 0;
+  font-size: 8px;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: var(--dim-soft);
+}
+
+.hotkey-hint.is-warn {
+  color: var(--warn);
+}
+
 .field input[type='text'],
 .field input[type='password'],
 .select {

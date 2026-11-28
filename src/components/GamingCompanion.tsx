@@ -16,7 +16,10 @@ export default function GamingCompanion() {
 
   useEffect(() => {
     if (!active) return undefined;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => {
+      // Ein verstecktes Companion-Fenster soll keine Sekundentakte rendern.
+      if (document.visibilityState === 'visible') setNow(Date.now());
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [active?.id]);
 
@@ -87,6 +90,14 @@ export default function GamingCompanion() {
             <span>{gaming.notice}</span>
             <button type="button" onClick={gaming.dismissNotice} aria-label="Hinweis schließen">
               ×
+            </button>
+          </div>
+        ) : null}
+        {gaming.error ? (
+          <div className="companion-notice is-error">
+            <span>{gaming.error}</span>
+            <button type="button" onClick={() => void gaming.refresh()} aria-label="Erneut versuchen">
+              ↻
             </button>
           </div>
         ) : null}

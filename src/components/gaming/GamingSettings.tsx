@@ -52,8 +52,8 @@ export default function GamingSettings({ gaming }: { gaming: GamingState }) {
               onChange={(next) => void gaming.updateSettings({ autoSession: next })}
             />
             <GamingToggle
-              label="Sitzungsbericht erstellen"
-              hint="Lokale Zusammenfassung nach dem Beenden, inklusive historischem Vergleich."
+              label="Bericht-Benachrichtigung"
+              hint="Hinweis nach dem Beenden. Die Zusammenfassung wird lokal gespeichert."
               checked={settings.autoReport}
               onChange={(next) => void gaming.updateSettings({ autoReport: next })}
             />
@@ -136,7 +136,12 @@ export default function GamingSettings({ gaming }: { gaming: GamingState }) {
                   : 'Noch nicht ausgeführt'}
               </small>
             </div>
-            <button type="button" className="gaming-button is-ghost is-small" onClick={() => void gaming.detect()} disabled={gaming.busy === 'detect'}>
+            <button
+              type="button"
+              className="gaming-button is-ghost is-small"
+              onClick={() => void gaming.detect()}
+              disabled={!gaming.supported || gaming.busy === 'detect'}
+            >
               Jetzt scannen
             </button>
           </div>
@@ -185,7 +190,12 @@ export default function GamingSettings({ gaming }: { gaming: GamingState }) {
               <i />
               {snapshot.companionOpen ? 'Fenster ist offen' : 'Fenster ist geschlossen'}
             </span>
-            <button type="button" className="gaming-button is-ghost is-small" onClick={() => void gaming.openCompanion()}>
+            <button
+              type="button"
+              className="gaming-button is-ghost is-small"
+              onClick={() => void gaming.openCompanion()}
+              disabled={!gaming.supported}
+            >
               Companion öffnen
             </button>
             <button type="button" className="gaming-button is-ghost is-small" onClick={() => void gaming.closeCompanion()}>

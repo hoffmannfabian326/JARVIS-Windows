@@ -15,6 +15,38 @@ import { describeRecognitionError, recognitionSupported } from '../lib/speech';
 import type { MemoryItem } from '../lib/memory';
 import type { MicInput, Settings } from '../types';
 import { MicSelect } from './Rails';
+import HotkeyRecorder from './HotkeyRecorder';
+
+const SECTION_ICONS = {
+  wake: 'M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2',
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3M8 21h8',
+  browser: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18',
+  voice: 'M4 10v4h3l4 3.5v-15L7 10H4zM15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11',
+  memory: 'M12 3 3 7.5 12 12l9-4.5L12 3zM3 12l9 4.5L21 12M3 16.5 12 21l9-4.5',
+  environment: 'M7 17a4 4 0 0 1 .5-8 5.5 5.5 0 0 1 10.4 2A3.5 3.5 0 0 1 17.5 17z',
+  credentials: 'M15 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11.5 11.5 3 20v1h4v-3h3v-3h2l1.5-1.5',
+  model: 'M9 9h6v6H9zM4 9h2M4 15h2M18 9h2M18 15h2M9 4v2M15 4v2M9 18v2M15 18v2M7 7h10v10H7z',
+  desktop: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  shield: 'M12 3l7 3v5c0 5-3.5 8-7 10-3.5-2-7-5-7-10V6zM9 12l2 2 4-4',
+  history: 'M3 12a9 9 0 1 0 9-9M3 3v6h6M12 8v4l3 2',
+  diagnostics: 'M12 3 2.5 20h19L12 3zM12 9v5M12 17h.01',
+};
+
+function SectionHead({ icon, title, note }: { icon: string; title: string; note: string }) {
+  return (
+    <header className="drawer-section-head">
+      <span className="drawer-section-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24">
+          <path d={icon} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+      <div className="drawer-section-title">
+        <h3>{title}</h3>
+        <span>{note}</span>
+      </div>
+    </header>
+  );
+}
 
 interface Props {
   open: boolean;
@@ -64,6 +96,7 @@ export default function SettingsDrawer({
     platform: string;
     hotkey: string;
     ptt: string;
+    hotkeyDefaults?: { listen: string; ptt: string };
     wake: WakeStatus;
     tts?: { available: boolean; voice: string };
     ttsEngines?: TtsEngineOption[];
@@ -105,6 +138,7 @@ const TOOL_LABELS: Record<string, string> = {
       platform: info.platform,
       hotkey: info.hotkey,
       ptt: info.ptt,
+      hotkeyDefaults: info.hotkeyDefaults,
       tts: info.tts ? { available: info.tts.available, voice: info.tts.voice } : undefined,
       ttsEngines: info.ttsEngines ?? [],
       voiceInput: Boolean(info.voiceInput),
@@ -135,6 +169,7 @@ const TOOL_LABELS: Record<string, string> = {
         return;
       }
       await loadHotkeys();
+      refreshDesktopInfo();
       setHotkeyNote('Gespeichert. Die Kürzel gelten sofort und überdauern den Neustart.');
     } catch {
       setHotkeyNote('Speichern fehlgeschlagen.');
@@ -244,7 +279,7 @@ const TOOL_LABELS: Record<string, string> = {
         </div>
 
         <section className="drawer-section">
-          <h3>Weckwort</h3>
+          <SectionHead icon={SECTION_ICONS.wake} title="Weckwort" note="Aktivierung per Stimme" />
           <label className="field">
             <span>Weckwort</span>
             <input
@@ -288,7 +323,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Mikrofon</h3>
+          <SectionHead icon={SECTION_ICONS.mic} title="Mikrofon" note="Eingabe und Zuhören" />
           <label className="field">
             <span>Eingabegerät</span>
             <MicSelect
@@ -305,7 +340,7 @@ const TOOL_LABELS: Record<string, string> = {
 
         {desktop ? (
           <section className="drawer-section">
-            <h3>Browser</h3>
+            <SectionHead icon={SECTION_ICONS.browser} title="Browser" note="Links und Webseiten" />
             <label className="field">
               <span>Links öffnen mit</span>
               <select
@@ -331,7 +366,7 @@ const TOOL_LABELS: Record<string, string> = {
         ) : null}
 
         <section className="drawer-section">
-          <h3>Stimme</h3>
+          <SectionHead icon={SECTION_ICONS.voice} title="Stimme" note="Ausgabe, Tempo und Pegel" />
           <label className="field">
             <span>Neuronale Stimme</span>
             <select
@@ -399,7 +434,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Gedächtnis</h3>
+          <SectionHead icon={SECTION_ICONS.memory} title="Gedächtnis" note="Fakten und Vorschläge" />
           <p className="field-hint">
             Lokaler Vektorstore: Fakten und Vorlieben bleiben auf diesem Rechner, überdauern Neustarts und fließen
             bei freien Fragen als Kontext ein. Sage zum Beispiel: „Merk dir, dass ich Kaffee schwarz trinke.“
@@ -481,7 +516,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Umgebung</h3>
+          <SectionHead icon={SECTION_ICONS.environment} title="Umgebung" note="Wetter und Zwischenablage" />
           <label className="field">
             <span>Stadt für Wetter</span>
             <input
@@ -510,7 +545,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Zugangsdaten</h3>
+          <SectionHead icon={SECTION_ICONS.credentials} title="Zugangsdaten" note="Anbieter und Schlüssel" />
           {desktop ? (
             <>
               <label className="field">
@@ -662,7 +697,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Sprachmodell</h3>
+          <SectionHead icon={SECTION_ICONS.model} title="Sprachmodell" note="Status des lokalen Proxys" />
           <div className="kv">
             <span className="kv-label">Status</span>
             <span className={`kv-value tone-${aiStatus?.configured ? 'ok' : 'off'}`}>
@@ -685,7 +720,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Desktop</h3>
+          <SectionHead icon={SECTION_ICONS.desktop} title="Desktop" note="Hotkeys, Start und Erkennung" />
           <div className="kv">
             <span className="kv-label">Hülle</span>
             <span className={`kv-value tone-${desktop ? 'ok' : 'off'}`}>
@@ -815,35 +850,33 @@ const TOOL_LABELS: Record<string, string> = {
 
               {hotkeys ? (
                 <>
-                  <label className="field">
-                    <span>
-                      Hotkey „Zuhören“ <b>{hotkeys.registered.listen ? 'aktiv' : 'belegt'}</b>
-                    </span>
-                    <input
-                      type="text"
-                      value={hotkeys.listen}
-                      spellCheck={false}
-                      onChange={(event) => setHotkeys({ ...hotkeys, listen: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>
-                      Hotkey „Push-to-talk“ <b>{hotkeys.registered.ptt ? 'aktiv' : 'belegt'}</b>
-                    </span>
-                    <input
-                      type="text"
-                      value={hotkeys.ptt}
-                      spellCheck={false}
-                      onChange={(event) => setHotkeys({ ...hotkeys, ptt: event.target.value })}
-                    />
-                  </label>
+                  <HotkeyRecorder
+                    title="Hotkey „Zuhören“"
+                    description="Öffnet Jarvis systemweit und startet das Zuhören."
+                    value={hotkeys.listen}
+                    platform={desktopInfo?.platform}
+                    registered={hotkeys.registered.listen}
+                    dirty={Boolean(desktopInfo && hotkeys.listen !== desktopInfo.hotkey)}
+                    defaultValue={desktopInfo?.hotkeyDefaults?.listen}
+                    onChange={(value) => setHotkeys({ ...hotkeys, listen: value })}
+                  />
+                  <HotkeyRecorder
+                    title="Hotkey „Push-to-talk“"
+                    description="Sprechen, solange die Kombination gehalten wird."
+                    value={hotkeys.ptt}
+                    platform={desktopInfo?.platform}
+                    registered={hotkeys.registered.ptt}
+                    dirty={Boolean(desktopInfo && hotkeys.ptt !== desktopInfo.ptt)}
+                    defaultValue={desktopInfo?.hotkeyDefaults?.ptt}
+                    onChange={(value) => setHotkeys({ ...hotkeys, ptt: value })}
+                  />
                   <button type="button" className="ghost-button" onClick={() => void saveHotkeys()} disabled={hotkeyBusy}>
                     {hotkeyBusy ? 'Speichere …' : 'Tastenkürzel speichern'}
                   </button>
                   {hotkeyNote ? <p className="field-hint">{hotkeyNote}</p> : null}
                   <p className="field-hint">
-                    Schreibweise wie bei Electron: <code>CommandOrControl+Shift+J</code>. Belegte Kombinationen
-                    werden abgelehnt, die alten bleiben dann aktiv.
+                    Klicke auf „Neu belegen“ und drücke die gewünschte Kombination — die Tasten werden automatisch
+                    erkannt. Belegte Kombinationen werden abgelehnt, die alten bleiben dann aktiv.
                   </p>
                 </>
               ) : null}
@@ -865,7 +898,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Ohne Rückfrage</h3>
+          <SectionHead icon={SECTION_ICONS.shield} title="Ohne Rückfrage" note="Dauerhaft erlaubte Werkzeuge" />
           {settings.autoAllowTools.length === 0 ? (
             <p className="memory-empty">
               Noch kein Werkzeug dauerhaft erlaubt. Das geht direkt an der Bestätigungskarte.
@@ -894,7 +927,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Verlauf</h3>
+          <SectionHead icon={SECTION_ICONS.history} title="Verlauf" note="Gespeicherte Gespräche" />
           {conversations.length === 0 ? (
             <p className="memory-empty">Noch keine gespeicherten Gespräche.</p>
           ) : (
@@ -942,7 +975,7 @@ const TOOL_LABELS: Record<string, string> = {
         </section>
 
         <section className="drawer-section">
-          <h3>Fehlerprogramm</h3>
+          <SectionHead icon={SECTION_ICONS.diagnostics} title="Fehlerprogramm" note="Diagnose und Protokolle" />
           <p className="field-hint">
             Prüft Server, Sprachmodell, Stimmen, Weckwort, Mikrofon und Konfiguration und listet die letzten
             Fehler. Abstürze landen als Textprotokoll auf diesem Rechner und lassen sich als Bericht kopieren.

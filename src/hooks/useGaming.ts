@@ -112,7 +112,10 @@ export function useGaming({ onNotice }: Options = {}): GamingState {
       .then((result) => {
         if (!alive) return;
         if (result?.snapshot) apply(result.snapshot);
-        if (result?.ok === false) setError(result.error || 'Der Gaming-Dienst antwortet nicht.');
+        if (result?.ok === false) {
+          setError(result.error || 'Der Gaming-Dienst antwortet nicht.');
+          setLoading(false);
+        }
       })
       .catch(() => {
         if (!alive) return;
@@ -125,9 +128,14 @@ export function useGaming({ onNotice }: Options = {}): GamingState {
         setReport(payload as GamingReport);
         flash(`Sitzungsbericht: ${payload.summary}`);
       }
-      void desktop.gamingState?.().then((result) => {
-        if (result?.snapshot && alive) apply(result.snapshot);
-      });
+      void desktop
+        .gamingState?.()
+        .then((result) => {
+          if (result?.snapshot && alive) apply(result.snapshot);
+        })
+        .catch(() => {
+          /* Der Bericht bleibt sichtbar, auch wenn das Nachladen scheitert. */
+        });
     });
     const offNotify = desktop.onGamingNotify?.((payload) => {
       if (payload?.body) flash(`${payload.title}: ${payload.body}`);
@@ -355,24 +363,57 @@ export function useGaming({ onNotice }: Options = {}): GamingState {
   );
 
   const openCompanion = useCallback(async () => {
-    if (!desktop?.gamingCompanion) return;
-    await desktop.gamingSettings?.({ companionEnabled: true });
-    await desktop.gamingCompanion(true);
-    await refresh();
-  }, [desktop, refresh]);
+    if (!desktop?.gamingCompanion) {
+      setError('Der Gaming Companion ist nur in der Desktop-App verfügbar.');
+      return;
+    }
+    setBusy('companion');
+    setError('');
+    try {
+      const result = await desktop.gamingSettings?.({ companionEnabled: true });
+      if (result?.snapshot) apply(result.snapshot);
+      if (result?.ok === false) {
+        setError(result.error || 'Der Companion konnte nicht aktiviert werden.');
+        return;
+      }
+      await desktop.gamingCompanion(true);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Der Companion konnte nicht geöffnet werden.');
+    } finally {
+      if (mounted.current) setBusy('');
+    }
+  }, [apply, desktop, refresh]);
 
   const closeCompanion = useCallback(async () => {
     if (!desktop?.gamingCompanion) return;
-    await desktop.gamingCompanion(false);
-    await refresh();
+    setBusy('companion');
+    setError('');
+    try {
+      await desktop.gamingCompanion(false);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Der Companion konnte nicht ausgeblendet werden.');
+    } finally {
+      if (mounted.current) setBusy('');
+    }
   }, [desktop, refresh]);
 
   const disableCompanion = useCallback(async () => {
     if (!desktop) return;
-    await desktop.gamingSettings?.({ companionEnabled: false, companionAutoShow: false });
-    await desktop.gamingCompanion?.(false);
-    await refresh();
-  }, [desktop, refresh]);
+    setBusy('companion');
+    setError('');
+    try {
+      const result = await desktop.gamingSettings?.({ companionEnabled: false, companionAutoShow: false });
+      if (result?.snapshot) apply(result.snapshot);
+      await desktop.gamingCompanion?.(false);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Der Companion konnte nicht deaktiviert werden.');
+    } finally {
+      if (mounted.current) setBusy('');
+    }
+  }, [apply, desktop, refresh]);
 
   const companionAction = useCallback(
     async (action: 'chat' | 'voice' | 'hub') => {
@@ -394,7 +435,7 @@ export function useGaming({ onNotice }: Options = {}): GamingState {
       const key = `${gameId}:${kind}`;
       const cached = artworkRef.current.get(key);
       if (cached && Date.now() - cached.at < ARTWORK_TTL) {
-        if (!artwork[key]) setArtwork((current) => ({ ...current, [key]: cached.url }));
+        setArtwork((current) => (current[key] ? current : { ...current, [key]: cached.url }));
         return;
       }
       if (artworkPending.current.has(key) || !desktop?.gamingArtwork) return;
@@ -416,7 +457,7 @@ export function useGaming({ onNotice }: Options = {}): GamingState {
           artworkPending.current.delete(key);
         });
     },
-    [desktop, artwork],
+    [desktop],
   );
 
   return useMemo(

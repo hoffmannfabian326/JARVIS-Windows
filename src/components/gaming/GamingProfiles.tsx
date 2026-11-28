@@ -33,7 +33,10 @@ export default function GamingProfiles({
 }) {
   const snapshot = gaming.snapshot;
   const games = snapshot.games;
-  const firstId = initialGameId || snapshot.settings.selectedGameId || snapshot.activeSession?.gameId || games[0]?.id || '';
+  const firstId =
+    [initialGameId, snapshot.settings.selectedGameId, snapshot.activeSession?.gameId].find(
+      (id): id is string => Boolean(id && games.some((game) => game.id === id)),
+    ) || games[0]?.id || '';
   const [gameId, setGameId] = useState(firstId);
   const initialGame = games.find((game) => game.id === firstId);
   const initialProfile =
@@ -47,6 +50,7 @@ export default function GamingProfiles({
   const game = games.find((entry) => entry.id === gameId);
 
   const chooseGame = (id: string) => {
+    if (saving) return;
     const selected = games.find((entry) => entry.id === id);
     if (!selected) return;
     setGameId(id);
@@ -81,28 +85,41 @@ export default function GamingProfiles({
     if (!draft || !game) return;
     setSaving(true);
     setMessage('');
-    const result = await gaming.saveProfile({ ...draft, gameId: game.id, launcher: draft.launcher });
-    setSaving(false);
-    if (!result.ok) {
-      setMessage(result.error || 'Das Profil konnte nicht gespeichert werden.');
-      return;
+    try {
+      const result = await gaming.saveProfile({ ...draft, gameId: game.id, launcher: draft.launcher });
+      if (!result.ok) {
+        setMessage(result.error || 'Das Profil konnte nicht gespeichert werden.');
+        return;
+      }
+      const saved = result.snapshot?.profiles.find((profile) => profile.gameId === game.id);
+      if (saved) setDraft(saved);
+      setMessage('Gaming-Profil gespeichert.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Das Profil konnte nicht gespeichert werden.');
+    } finally {
+      setSaving(false);
     }
-    const saved = result.snapshot?.profiles.find((profile) => profile.gameId === game.id);
-    if (saved) setDraft(saved);
-    setMessage('Gaming-Profil gespeichert.');
   };
 
   const remove = async () => {
     if (!draft) return;
     if (!snapshot.profiles.some((profile) => profile.id === draft.id)) return;
     if (!window.confirm(`Profil für ${game?.name || 'dieses Spiel'} löschen?`)) return;
-    const result = await gaming.deleteProfile(draft.id);
-    if (!result.ok) {
-      setMessage(result.error || 'Das Profil konnte nicht gelöscht werden.');
-      return;
+    setSaving(true);
+    setMessage('');
+    try {
+      const result = await gaming.deleteProfile(draft.id);
+      if (!result.ok) {
+        setMessage(result.error || 'Das Profil konnte nicht gelöscht werden.');
+        return;
+      }
+      if (game) setDraft(emptyProfile(game.id, game.launcher));
+      setMessage('Profil gelöscht.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Das Profil konnte nicht gelöscht werden.');
+    } finally {
+      setSaving(false);
     }
-    if (game) setDraft(emptyProfile(game.id, game.launcher));
-    setMessage('Profil gelöscht.');
   };
 
   if (!games.length) {
@@ -133,7 +150,7 @@ export default function GamingProfiles({
           <p>Beim Spielstart kann das Profil automatisch aktiviert werden — Lautstärke, Routine und Monitoring inklusive.</p>
         </div>
         <div className="gaming-head-actions">
-          <select value={gameId} onChange={(event) => chooseGame(event.target.value)} aria-label="Spiel für Profil wählen">
+          <select value={gameId} onChange={(event) => chooseGame(event.target.value)} aria-label="Spiel für Profil wählen" disabled={saving}>
             {games.map((entry) => (
               <option key={entry.id} value={entry.id}>
                 {entry.name}
@@ -162,7 +179,7 @@ export default function GamingProfiles({
               {snapshot.games.map((entry) => {
                 const profile = snapshot.profiles.find((item) => item.gameId === entry.id);
                 return (
-                  <button key={entry.id} type="button" className={entry.id === gameId ? 'is-active' : ''} onClick={() => chooseGame(entry.id)}>
+                  <button key={entry.id} type="button" className={entry.id === gameId ? 'is-active' : ''} onClick={() => chooseGame(entry.id)} disabled={saving}>
                     <span>{entry.name}</span>
                     <small>{profile ? (profile.autoActivate ? 'Auto' : 'Manuell') : 'Kein Profil'}</small>
                   </button>
@@ -170,7 +187,7 @@ export default function GamingProfiles({
               })}
             </div>
             {existing ? (
-              <button type="button" className="gaming-button is-danger is-small" onClick={() => void remove()}>
+              <button type="button" className="gaming-button is-danger is-small" onClick={() => void remove()} disabled={saving}>
                 Profil löschen
               </button>
             ) : null}
@@ -266,7 +283,10 @@ export default function GamingProfiles({
                   <GamingToggle
                     label="Lautstärke setzen"
                     checked={draft.applyVolume}
-                    onChange={(next) => update('applyVolume', next)}
+                    onChange={(next) => {
+                      update('applyVolume', next);
+                      if (next && draft.audioPercent == null) update('audioPercent', 50);
+                    }}
                   />
                 </div>
                 <label>
@@ -350,14 +370,14 @@ export default function GamingProfiles({
               <div className="gaming-asset-row">
                 <div>
                   <span>Eigenes Cover</span>
-                  <button type="button" className="gaming-button is-ghost" onClick={() => coverInput.current?.click()}>
+                  <button type="button" className="gaming-button is-ghost" onClick={() => coverInput.current?.click()} disabled={saving}>
                     {draft.coverAsset ? 'Cover ersetzen' : 'Cover wählen'}
                   </button>
                   <small>{draft.coverAsset || 'Kein eigenes Cover'}</small>
                 </div>
                 <div>
                   <span>Hintergrundbild</span>
-                  <button type="button" className="gaming-button is-ghost" onClick={() => heroInput.current?.click()}>
+                  <button type="button" className="gaming-button is-ghost" onClick={() => heroInput.current?.click()} disabled={saving}>
                     {draft.backgroundAsset ? 'Hintergrund ersetzen' : 'Hintergrund wählen'}
                   </button>
                   <small>{draft.backgroundAsset || 'Kein eigener Hintergrund'}</small>
@@ -367,6 +387,7 @@ export default function GamingProfiles({
                   hidden
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
+                  disabled={saving}
                   onChange={(event: ChangeEvent<HTMLInputElement>) => void upload(event.target.files?.[0], 'coverAsset')}
                 />
                 <input
@@ -374,6 +395,7 @@ export default function GamingProfiles({
                   hidden
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
+                  disabled={saving}
                   onChange={(event: ChangeEvent<HTMLInputElement>) => void upload(event.target.files?.[0], 'backgroundAsset')}
                 />
               </div>

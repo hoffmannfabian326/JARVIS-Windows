@@ -17,11 +17,13 @@ export default function GamingOverview({
   onNavigate,
   onInspect,
   onAdd,
+  onOpenProfile,
 }: {
   gaming: GamingState;
   onNavigate: (target: 'library' | 'guides' | 'news' | 'profiles' | 'performance' | 'wow') => void;
   onInspect: (game: GamingGame) => void;
   onAdd: () => void;
+  onOpenProfile: (game: GamingGame) => void;
 }) {
   const snapshot = gaming.snapshot;
   const active = snapshot.activeSession;
@@ -163,7 +165,7 @@ export default function GamingOverview({
                 <button type="button" className="gaming-button is-ghost" onClick={() => onNavigate('guides')}>
                   Guides
                 </button>
-                <button type="button" className="gaming-button is-ghost" onClick={() => onNavigate('profiles')}>
+                <button type="button" className="gaming-button is-ghost" onClick={() => onOpenProfile(selected)}>
                   Profil
                 </button>
               </div>
@@ -173,7 +175,13 @@ export default function GamingOverview({
                 <span className="gaming-eyebrow">SYSTEMSTATUS</span>
                 <div>
                   <small>GAMING MODE</small>
-                  <strong>{active?.modeActive ? 'AKTIV' : snapshot.automationEnabled ? 'BEREIT' : 'AUS'}</strong>
+                  <strong>
+                    {active?.modeActive
+                      ? 'AKTIV'
+                      : snapshot.settings.autoGamingMode && snapshot.automationEnabled
+                        ? 'BEREIT'
+                        : 'AUS'}
+                  </strong>
                 </div>
                 <div>
                   <small>MONITORING</small>
@@ -181,7 +189,7 @@ export default function GamingOverview({
                 </div>
                 <div>
                   <small>PROFIL</small>
-                  <strong>{active?.profileId ? 'GELADEN' : 'AUTO'}</strong>
+                  <strong>{active ? (active.profileId ? 'GELADEN' : 'OHNE') : snapshot.settings.autoProfile ? 'AUTO' : 'AUS'}</strong>
                 </div>
                 <button type="button" className="gaming-button is-ghost is-small" onClick={() => onNavigate('performance')}>
                   Performance öffnen

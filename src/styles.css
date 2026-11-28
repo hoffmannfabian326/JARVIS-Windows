@@ -1315,6 +1315,14 @@ input[type='range'] {
   }
 }
 
+/* Verstecktes Fenster (Tray/Companion): dekorative Endlos-Animationen
+   anhalten, statt sie unsichtbar weiterlaufen zu lassen. */
+.is-background *,
+.is-background *::before,
+.is-background *::after {
+  animation-play-state: paused !important;
+}
+
 /* ============================================================ Amber HUD */
 /* Design nach dem Concept: dunkles Amber-Interface mit Rahmenpanels. */
 

@@ -1830,6 +1830,12 @@ await test('Gaming parst RSS und Atom ohne erfundene Inhalte', () => {
   const atom = `<feed><entry><title>Atom-Guide</title><link href="https://example.com/guide"/><summary>Kurz</summary><updated>2026-11-03T10:00:00Z</updated></entry></feed>`;
   assert.equal(internals.parseFeed(atom, source)[0].url, 'https://example.com/guide');
   assert.equal(internals.parseFeed('<rss></rss>', source).length, 0);
+  assert.doesNotThrow(() =>
+    internals.parseFeed(
+      '<rss><channel><item><title>Test &#999999999;</title><link>https://example.com/x</link></item></channel></rss>',
+      source,
+    ),
+  );
 });
 
 await test('Gaming-Sitzung speichert echte Messwerte und vergleicht historisch', async () => {
@@ -1895,15 +1901,187 @@ await test('Gaming-Sitzung speichert echte Messwerte und vergleicht historisch',
   rmSync(dir, { recursive: true, force: true });
 });
 
+await test('Gaming trennt Sitzungserfassung von der automatischen Profilaktivierung', async () => {
+  const gaming = require('../electron/gaming.cjs');
+  const dir = tempDir('jarvis-gaming-profile-auto-');
+  const exe = join(dir, 'Profilspiel.exe');
+  writeFileSync(exe, '');
+  let modeStarts = 0;
+  let routineRuns = 0;
+  gaming.configure({
+    file: join(dir, 'gaming.json'),
+    assetsDir: join(dir, 'assets'),
+    sampleSystem: async () => ({ cpu: { load: 30, temp: 60 }, gpu: { load: 40, temp: 62 }, mem: { percent: 45 } }),
+    beginGameMode: () => {
+      modeStarts += 1;
+      return { ok: true };
+    },
+    endGameMode: () => ({ ok: true }),
+    runRoutineById: () => {
+      routineRuns += 1;
+      return { ok: true };
+    },
+    notify: () => {},
+  });
+  const added = gaming.addGame({ name: 'Profilspiel', launcher: 'manual', exe, process: 'profilspiel' });
+  assert.equal(added.ok, true);
+  const profile = gaming.saveProfile({
+    gameId: added.game.id,
+    autoActivate: false,
+    hardwareMonitoring: false,
+    autoRoutine: true,
+    automationRoutineId: 'routine-1',
+  });
+  assert.equal(profile.ok, true);
+  gaming.observeContext({ processes: ['profilspiel.exe'], mode: 'gaming' });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const state = gaming.getState();
+  assert.ok(state.activeSession, 'Sitzung wurde trotz deaktiviertem Profil nicht erfasst');
+  assert.equal(state.activeSession.profileId, '');
+  assert.equal(modeStarts, 1);
+  assert.equal(routineRuns, 0, 'Deaktiviertes Profil darf keine Routine starten');
+  gaming.stopSession();
+  gaming.shutdown();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+await test('Gaming startet nach manuellem Stopp sofort neu', async () => {
+  const gaming = require('../electron/gaming.cjs');
+  const dir = tempDir('jarvis-gaming-restart-');
+  const lnk = join(dir, 'Neustart.lnk');
+  writeFileSync(lnk, '');
+  let opened = 0;
+  gaming.configure({
+    file: join(dir, 'gaming.json'),
+    assetsDir: join(dir, 'assets'),
+    sampleSystem: async () => ({ cpu: { load: 20, temp: 50 }, gpu: { load: 30, temp: 55 }, mem: { percent: 40 } }),
+    openPath: async () => {
+      opened += 1;
+      return '';
+    },
+    beginGameMode: () => ({ ok: true }),
+    endGameMode: () => ({ ok: true }),
+    notify: () => {},
+  });
+  const added = gaming.addGame({
+    name: 'Neustart',
+    launcher: 'manual',
+    exe: lnk,
+    process: 'neustart',
+    args: '-windowed "C:\\Pfad mit Leerzeichen\\config.cfg"',
+    customCover: 'cover_test.png',
+  });
+  assert.equal(added.ok, true);
+  assert.equal(added.game.args, '-windowed "C:\\Pfad mit Leerzeichen\\config.cfg"');
+  assert.equal(added.game.customCover, 'cover_test.png');
+  const first = await gaming.launchGame(added.game.id);
+  assert.equal(first.ok, true);
+  assert.ok(first.snapshot?.activeSession, 'Erste Sitzung fehlt');
+  assert.equal(opened, 1);
+  gaming.stopSession();
+  const second = await gaming.launchGame(added.game.id);
+  assert.equal(second.ok, true);
+  assert.ok(second.snapshot?.activeSession, 'Neustart wurde durch die Erkennungssperre blockiert');
+  gaming.stopSession();
+  const [concurrentA, concurrentB] = await Promise.all([gaming.launchGame(added.game.id), gaming.launchGame(added.game.id)]);
+  assert.equal([concurrentA.ok, concurrentB.ok].filter(Boolean).length, 1, 'Doppelstart muss genau einmal durchlaufen');
+  assert.equal(opened, 3);
+  gaming.stopSession();
+  gaming.shutdown();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+await test('Gaming nutzt den Launcher-Link, wenn die Startdatei fehlt', async () => {
+  const gaming = require('../electron/gaming.cjs');
+  const dir = tempDir('jarvis-gaming-uri-fallback-');
+  const missingExe = join(dir, 'nicht-mehr-da.exe');
+  const file = join(dir, 'gaming.json');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      settings: {},
+      games: [
+        {
+          id: 'steam-1',
+          name: 'Steam Testspiel',
+          launcher: 'steam',
+          source: 'detected',
+          uri: 'steam://rungameid/1',
+          exe: missingExe,
+          favorite: false,
+          playtimeSeconds: 0,
+          lastPlayedAt: 0,
+        },
+      ],
+      profiles: [],
+      sessions: [],
+      sources: [],
+      guides: [],
+    }),
+  );
+  let openedExternal = 0;
+  gaming.configure({
+    file,
+    assetsDir: join(dir, 'assets'),
+    sampleSystem: async () => ({ cpu: { load: 10 }, gpu: { load: 20 }, mem: { percent: 30 } }),
+    openExternal: async () => {
+      openedExternal += 1;
+    },
+    beginGameMode: () => ({ ok: true }),
+    endGameMode: () => ({ ok: true }),
+    notify: () => {},
+    log: () => {},
+  });
+  assert.equal(gaming.getState().games[0].available, true, 'Launcher-Link muss als Startweg gelten');
+  const launched = await gaming.launchGame('steam-1');
+  assert.equal(launched.ok, true);
+  assert.equal(openedExternal, 1);
+  assert.ok(launched.snapshot?.activeSession);
+  gaming.stopSession();
+  gaming.shutdown();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+await test('Gaming verwechselt ähnliche Prozessnamen nicht', async () => {
+  const gaming = require('../electron/gaming.cjs');
+  const dir = tempDir('jarvis-gaming-process-');
+  const exe = join(dir, 'Zielspiel.exe');
+  writeFileSync(exe, '');
+  gaming.configure({
+    file: join(dir, 'gaming.json'),
+    assetsDir: join(dir, 'assets'),
+    sampleSystem: async () => ({ cpu: { load: 10 }, gpu: { load: 20 }, mem: { percent: 30 } }),
+    beginGameMode: () => ({ ok: true }),
+    endGameMode: () => ({ ok: true }),
+    notify: () => {},
+  });
+  const added = gaming.addGame({ name: 'Zielspiel', launcher: 'manual', exe, process: 'zielspiel' });
+  assert.equal(added.ok, true);
+  gaming.observeContext({ processes: ['zielspiel-extra.exe'], mode: 'gaming' });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(gaming.getState().activeSession, null);
+  gaming.observeContext({ processes: ['zielspiel.exe'], mode: 'gaming' });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(gaming.getState().activeSession, 'Exakter Prozess wurde nicht erkannt');
+  gaming.stopSession();
+  gaming.shutdown();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 await test('Gaming speichert Quellen nur mit sicheren http(s)-Adressen', () => {
   const gaming = require('../electron/gaming.cjs');
   const dir = tempDir('jarvis-gaming-src-');
   gaming.configure({ file: join(dir, 'gaming.json'), log: () => {} });
   assert.equal(gaming.saveSource({ name: 'Böse', url: 'file:///etc/passwd', kind: 'news', game: 'general' }).ok, false);
   assert.equal(gaming.saveSource({ name: 'Lokal', url: 'http://localhost/feed', kind: 'news', game: 'general' }).ok, false);
+  assert.equal(gaming.saveSource({ name: 'Metadata', url: 'http://169.254.169.254/latest/meta-data', kind: 'news', game: 'general' }).ok, false);
+  assert.equal(gaming.saveSource({ name: 'IPv6', url: 'http://[::1]/feed', kind: 'news', game: 'general' }).ok, false);
   const saved = gaming.saveSource({ name: 'Offiziell', url: 'https://example.com/feed.xml', kind: 'patch', game: 'wow' });
   assert.equal(saved.ok, true);
   assert.equal(saved.snapshot.sources[0].game, 'wow');
+  const removed = gaming.removeSource(saved.snapshot.sources[0].id);
+  assert.equal(removed.ok, true);
+  assert.equal(removed.snapshot.sources.length, 0);
   gaming.shutdown();
   rmSync(dir, { recursive: true, force: true });
 });

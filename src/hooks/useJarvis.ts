@@ -2375,7 +2375,9 @@ export function useJarvis() {
   // Timer, Uhr und Weckwort-Fenster
   useEffect(() => {
     const interval = window.setInterval(() => {
-      setNow(Date.now());
+      // Nur sichtbar sekündlich neu rendern; im Hintergrund genügt der
+      // direkte Zeitvergleich unten, der ohne React-Update auskommt.
+      if (document.visibilityState === 'visible') setNow(Date.now());
       const current = getDesktop()
         ? []
         : timersRef.current.filter((timer) => timer.due <= Date.now());
@@ -2397,7 +2399,7 @@ export function useJarvis() {
         changeMode('wake');
         setInterim('');
       }
-    }, 500);
+    }, 1000);
     return () => window.clearInterval(interval);
   }, [changeMode, drainAnnouncements]);
 

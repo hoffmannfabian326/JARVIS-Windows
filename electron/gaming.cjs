@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
+const net = require('node:net');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { detectInstalledGames } = require('./gaming-detect.cjs');
@@ -46,6 +47,7 @@ let lastDetection = {
   errors: [],
 };
 let pendingLaunch = null;
+let launching = false;
 let processMisses = 0;
 let lastEndedAt = 0;
 let detectTimer = null;
@@ -63,6 +65,12 @@ function clamp(value, min, max, fallback) {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
   return Math.max(min, Math.min(max, Math.round(number)));
+}
+
+function optionalNumber(value) {
+  if (value == null) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
 }
 
 function text(value, max = 240) {
@@ -108,12 +116,36 @@ function safeHttpUrl(value) {
 }
 
 function isPrivateHost(hostname) {
-  const host = String(hostname ?? '').toLowerCase();
+  const raw = String(hostname ?? '').toLowerCase().replace(/\.$/, '');
+  const host = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
   if (!host) return true;
-  if (host === 'localhost' || host.endsWith('.local')) return true;
-  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true;
-  if (host === '::1' || host === '[::1]' || host === '0.0.0.0') return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+  const version = net.isIP(host);
+  if (version === 4) {
+    const [a, b] = host.split('.').map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    );
+  }
+  if (version === 6) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host);
+    if (mapped) return isPrivateHost(mapped[1]);
+    return (
+      host === '::' ||
+      host === '::1' ||
+      /^f[cd]/.test(host) ||
+      /^fe[89ab]/.test(host) ||
+      /^ff/.test(host)
+    );
+  }
   return false;
 }
 
@@ -201,8 +233,13 @@ function normalizeGame(raw) {
   if (name.length < 2) return null;
   const launcher = LAUNCHERS.has(raw.launcher) ? raw.launcher : 'manual';
   const exe = typeof raw.exe === 'string' && raw.exe.trim() ? path.resolve(raw.exe.trim()) : '';
-  const uri = safeUri(raw.uri);
-  if (launcher !== 'steam' && !exe && !uri) return null;
+  const steamAppId = text(raw.steamAppId, 20);
+  // Ältere Steam-Einträge hatten teils nur die App-ID. Daraus lässt sich ein
+  // gültiger Launcher-Link ableiten, statt den Eintrag beim Laden zu verlieren.
+  const uri =
+    safeUri(raw.uri) ||
+    (launcher === 'steam' && /^\d+$/.test(steamAppId) ? `steam://rungameid/${steamAppId}` : '');
+  if (!exe && !uri) return null;
   return {
     id: safeId(raw.id, `game_${now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`),
     name,
@@ -213,7 +250,7 @@ function normalizeGame(raw) {
     uri: uri || undefined,
     process: processName(raw.process || exe || ''),
     installDir: text(raw.installDir, 400),
-    steamAppId: text(raw.steamAppId, 20) || undefined,
+    steamAppId: steamAppId || undefined,
     epicAppName: text(raw.epicAppName, 120) || undefined,
     kind: raw.kind === 'launcher' || raw.kind === 'tool' ? raw.kind : 'game',
     genre: text(raw.genre, 40),
@@ -399,10 +436,10 @@ function normalizeSession(raw) {
       ? {
           comparison: {
             previousAt: clamp(raw.comparison.previousAt, 0, Number.MAX_SAFE_INTEGER, 0),
-            durationDeltaSeconds: Number(raw.comparison.durationDeltaSeconds) || 0,
-            cpuDelta: raw.comparison.cpuDelta == null ? null : Number(raw.comparison.cpuDelta),
-            gpuDelta: raw.comparison.gpuDelta == null ? null : Number(raw.comparison.gpuDelta),
-            maxTempDelta: raw.comparison.maxTempDelta == null ? null : Number(raw.comparison.maxTempDelta),
+            durationDeltaSeconds: optionalNumber(raw.comparison.durationDeltaSeconds) ?? 0,
+            cpuDelta: optionalNumber(raw.comparison.cpuDelta),
+            gpuDelta: optionalNumber(raw.comparison.gpuDelta),
+            maxTempDelta: optionalNumber(raw.comparison.maxTempDelta),
           },
         }
       : {}),
@@ -582,7 +619,7 @@ function snapshot() {
     }
   })();
   const games = config.games
-    .map((game) => ({ ...game, available: game.exe ? fs.existsSync(game.exe) : Boolean(game.uri) }))
+    .map((game) => ({ ...game, available: Boolean(game.uri) || Boolean(game.exe && fs.existsSync(game.exe)) }))
     .sort((a, b) => Number(b.favorite) - Number(a.favorite) || b.lastPlayedAt - a.lastPlayedAt || a.name.localeCompare(b.name));
   // Verläufe der alten Sitzungen werden nicht im IPC-Snapshot übertragen;
   // die Berichte brauchen nur Kennzahlen. Das hält den Broadcast klein.
@@ -636,20 +673,28 @@ function buildSessionSummary(session) {
 
 function startSession(game, source) {
   if (!game || active) return null;
-  if (now() - (endedRecently.get(game.id) || 0) < 12_000) return null;
+  const origin = source || 'hub';
+  // Eine bewusst aus dem Hub gestartete Sitzung darf sofort nach einem Stopp
+  // neu beginnen. Nur die automatische Erkennung braucht die Sperre gegen
+  // doppelte Sitzungen.
+  if (origin !== 'hub' && now() - (endedRecently.get(game.id) || 0) < 12_000) return null;
   active = {
     id: `session_${now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
     gameId: game.id,
     gameName: game.name,
     startedAt: now(),
-    source: source || 'hub',
+    source: origin,
     samples: [],
     timeline: [],
     live: emptyLive(),
-    runtimeProcess: game.process || '',
+    // Beim Hub-Start wird der tatsächliche Prozess aus dem neuen
+    // Prozesskontext ermittelt. Ein vorab gesetzter Name würde diese
+    // Erkennung verhindern und die Sitzung bei Abweichungen sofort beenden.
+    runtimeProcess: origin === 'hub' ? '' : game.process || '',
   };
   processMisses = 0;
-  activeProfileId = '';
+  const sessionProfile = data.settings.autoProfile ? profileFor(game.id) : null;
+  activeProfileId = sessionProfile && sessionProfile.autoActivate !== false ? sessionProfile.id : '';
   modeActive = false;
   scheduleSessionSampling();
   void sampleSession();
@@ -668,9 +713,9 @@ function scheduleSessionSampling() {
 
 async function sampleSession() {
   if (!active || sampling || !refs.sampleSystem) return;
-  // Ein Profil darf das Hardware-Monitoring abschalten. Dann bleiben alle
-  // Messwerte ehrlich leer, statt aus einer anderen Quelle zu stammen.
-  const profile = profileFor(active.gameId);
+  const sessionId = active.id;
+  // Nur das tatsächlich aktive Profil darf Monitoring und Messwerte steuern.
+  const profile = activeProfileId ? data.profiles.find((entry) => entry.id === activeProfileId) : null;
   if (profile && profile.hardwareMonitoring === false) {
     active.live = emptyLive();
     return;
@@ -678,7 +723,9 @@ async function sampleSession() {
   sampling = true;
   try {
     const sample = await refs.sampleSystem();
-    if (!active || !sample) return;
+    // Nach einem Sitzungswechsel darf ein verspäteter Messwert nicht in der
+    // nächsten Sitzung landen.
+    if (!active || active.id !== sessionId || !sample) return;
     active.live = liveFromSample(sample);
     const entry = {
       at: now(),
@@ -831,27 +878,38 @@ function validateExecutable(exe) {
 async function launchSpec(game, profile) {
   const args = splitArgs(profile?.args || game.args || '');
   if (game.exe) {
-    const exe = validateExecutable(game.exe);
-    if (path.extname(exe).toLowerCase() === '.lnk') {
-      const failure = await refs.openPath?.(exe);
-      if (failure) throw new Error(String(failure).slice(0, 180));
-      return;
-    }
-    await new Promise((resolve, reject) => {
-      let child;
-      try {
-        child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
-      } catch (error) {
-        reject(error);
+    try {
+      const exe = validateExecutable(game.exe);
+      if (path.extname(exe).toLowerCase() === '.lnk') {
+        const failure = await refs.openPath?.(exe);
+        if (failure) throw new Error(String(failure).slice(0, 180));
         return;
       }
-      child.once('error', reject);
-      child.once('spawn', () => {
-        child.unref();
-        resolve();
+      await new Promise((resolve, reject) => {
+        let child;
+        try {
+          child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        child.once('error', reject);
+        child.once('spawn', () => {
+          child.unref();
+          resolve();
+        });
       });
-    });
-    return;
+      return;
+    } catch (error) {
+      // Eine verschobene Installation kann über den offiziellen Launcher-Link
+      // weiterhin startbar sein. Nur ohne URI bleibt der Fehler bestehen.
+      if (!game.uri) throw error;
+      refs.log?.(
+        'warning',
+        'Gaming Hub',
+        `Startdatei nicht nutzbar, nutze Launcher-Link (${game.name}): ${String(error?.message ?? error).slice(0, 120)}`,
+      );
+    }
   }
   if (game.uri) {
     const uri = safeUri(game.uri);
@@ -863,14 +921,16 @@ async function launchSpec(game, profile) {
 }
 
 async function activateProtocol(game, profile) {
-  const activeProfile = profile && data.settings.autoProfile ? profile : null;
+  const activeProfile =
+    profile && data.settings.autoProfile && profile.autoActivate !== false ? profile : null;
   const protocolFor = active?.id || '';
   activeProfileId = activeProfile?.id || '';
   if (data.settings.autoGamingMode) {
     try {
       const result = await refs.beginGameMode?.(game.name);
       if (!active || active.id !== protocolFor) {
-        if (result?.ok) refs.endGameMode?.();
+        // Nur beenden, wenn keine neue Sitzung den Modus bereits übernommen hat.
+        if (result?.ok && !active) refs.endGameMode?.();
         return;
       }
       modeActive = Boolean(result?.ok);
@@ -896,7 +956,11 @@ async function activateProtocol(game, profile) {
     } catch (error) {
       refs.log?.('warning', 'Gaming Hub', `Profilroutine fehlgeschlagen: ${String(error?.message ?? error).slice(0, 160)}`);
     }
+    if (!active || active.id !== protocolFor) return;
   }
+  // Auch ohne Profilroutine darf ein bereits beendeter Start den Companion
+  // nicht nachträglich einblenden.
+  if (!active || active.id !== protocolFor) return;
   if (data.settings.companionEnabled && data.settings.companionAutoShow) {
     try {
       refs.onCompanion?.(true);
@@ -909,26 +973,35 @@ async function activateProtocol(game, profile) {
 
 async function launchGame(id) {
   if (!data) return { ok: false, error: 'Gaming Hub ist nicht bereit.' };
+  if (launching) return { ok: false, error: 'Ein Spielstart läuft bereits.' };
   if (active) return { ok: false, error: `Es läuft bereits eine Sitzung für ${active.gameName}.` };
   const game = data.games.find((entry) => entry.id === safeId(id));
   if (!game) return { ok: false, error: 'Spiel nicht gefunden.' };
   if (!game.exe && !game.uri) return { ok: false, error: 'Für dieses Spiel ist kein Startweg hinterlegt.' };
   const profile = profileFor(game.id);
+  const activeProfile = profile && data.settings.autoProfile && profile.autoActivate !== false ? profile : null;
   const before = new Set(lastContext?.processes ?? []);
+  launching = true;
   try {
-    await launchSpec(game, profile);
-  } catch (error) {
-    const message = String(error?.message ?? error).slice(0, 220);
-    refs.log?.('warning', 'Gaming Hub', `Start fehlgeschlagen (${game.name}): ${message}`);
-    return { ok: false, error: message };
+    try {
+      await launchSpec(game, activeProfile);
+    } catch (error) {
+      const message = String(error?.message ?? error).slice(0, 220);
+      refs.log?.('warning', 'Gaming Hub', `Start fehlgeschlagen (${game.name}): ${message}`);
+      return { ok: false, error: message };
+    }
+    pendingLaunch = { gameId: game.id, before, at: now() };
+    if (!startSession(game, 'hub')) {
+      return { ok: false, error: 'Die Spielsitzung konnte nicht gestartet werden.' };
+    }
+    void activateProtocol(game, activeProfile);
+    if (data.settings.reducedNotifications) {
+      refs.notify?.('Gaming Hub', `${game.name} wird gestartet.`, 4);
+    }
+    return { ok: true, game, snapshot: snapshot() };
+  } finally {
+    launching = false;
   }
-  pendingLaunch = { gameId: game.id, before, at: now() };
-  startSession(game, 'hub');
-  void activateProtocol(game, profile);
-  if (data.settings.reducedNotifications) {
-    refs.notify?.('Gaming Hub', `${game.name} wird gestartet.`, 4);
-  }
-  return { ok: true, game, snapshot: snapshot() };
 }
 
 function stopSession() {
@@ -940,10 +1013,9 @@ function stopSession() {
 function processMatches(game, processes) {
   const wanted = processName(game.process || game.exe || '');
   if (!wanted) return false;
-  return processes.some((entry) => {
-    const current = processName(entry);
-    return current && (current === wanted || current.includes(wanted) || wanted.includes(current));
-  });
+  // Exakte Prozessnamen verhindern, dass etwa "Hades" eine Sitzung für
+  // "Hades II" beginnt oder beendet.
+  return processes.some((entry) => processName(entry) === wanted);
 }
 
 function findGameForProcesses(processes) {
@@ -990,9 +1062,9 @@ function observeContext(context) {
   const game = findGameForProcesses(context.processes);
   if (!game) return;
   if (now() - (endedRecently.get(game.id) || 0) < 30_000) return;
+  // autoActivate betrifft nur das Profil, nicht die Sitzungserfassung.
   const profile = profileFor(game.id);
-  if (profile && !profile.autoActivate) return;
-  startSession(game, 'detected');
+  if (!startSession(game, 'detected')) return;
   void activateProtocol(game, profile);
 }
 
@@ -1058,7 +1130,10 @@ function addGame(input = {}) {
   if (!exe && !uri) return { ok: false, error: 'Bitte eine EXE/LNK-Datei oder einen unterstützten Launcher-Link angeben.' };
   let args = '';
   try {
-    args = splitArgs(input.args).join(' ');
+    // Die Rohform behält Anführungszeichen; splitArgs validiert nur. Ein
+    // vorheriges join(' ') würde Argumente mit Leerzeichen wieder zerlegen.
+    splitArgs(input.args);
+    args = String(input.args ?? '').trim();
   } catch (error) {
     return { ok: false, error: String(error.message) };
   }
@@ -1075,6 +1150,8 @@ function addGame(input = {}) {
     description: input.description,
     coverUrl: input.coverUrl,
     heroUrl: input.heroUrl,
+    customCover: input.customCover,
+    customHero: input.customHero,
     addedAt: now(),
   });
   if (!game) return { ok: false, error: 'Das Spiel konnte nicht angelegt werden.' };
@@ -1098,7 +1175,9 @@ function updateGame(id, patch = {}) {
   if ('process' in patch) game.process = processName(patch.process);
   if ('args' in patch) {
     try {
-      game.args = splitArgs(patch.args).join(' ');
+      const value = String(patch.args ?? '').trim();
+      splitArgs(value);
+      game.args = value;
     } catch (error) {
       return { ok: false, error: String(error.message) };
     }
@@ -1126,6 +1205,7 @@ function updateGame(id, patch = {}) {
 function removeGame(id) {
   if (!data) return { ok: false, error: 'Gaming Hub ist nicht bereit.' };
   const key = safeId(id);
+  if (active?.gameId === key) endSession('game-removed');
   const before = data.games.length;
   data.games = data.games.filter((game) => game.id !== key);
   if (data.games.length === before) return { ok: false, error: 'Spiel nicht gefunden.' };
@@ -1295,7 +1375,7 @@ function stripHtml(value) {
       .replace(/&quot;/gi, '"')
       .replace(/&#(x?[0-9a-f]+);/gi, (_, code) => {
         const number = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : parseInt(code, 10);
-        return Number.isFinite(number) ? String.fromCodePoint(number) : '';
+        return Number.isInteger(number) && number >= 0 && number <= 0x10ffff ? String.fromCodePoint(number) : '';
       })
       .replace(/&#39;/gi, "'"),
     500,
@@ -1460,9 +1540,11 @@ function saveSource(input = {}) {
 
 function removeSource(id) {
   if (!data) return { ok: false };
+  const key = safeId(id);
   const before = data.sources.length;
-  data.sources = data.sources.filter((source) => source.id !== safeId(id));
+  data.sources = data.sources.filter((source) => source.id !== key);
   if (data.sources.length === before) return { ok: false, error: 'Quelle nicht gefunden.' };
+  data.cache.articles = data.cache.articles.filter((article) => article.sourceId !== key);
   scheduleNewsRefresh();
   persist();
   broadcast();
@@ -1600,7 +1682,11 @@ function configure(next = {}) {
   modeActive = false;
   lastContext = null;
   pendingLaunch = null;
+  launching = false;
   volumeToRestore = null;
+  endedRecently.clear();
+  lastEndedAt = 0;
+  lastEndedGameId = '';
   lastDetection = {
     available: process.platform === 'win32',
     lastAt: 0,

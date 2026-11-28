@@ -101,63 +101,68 @@ export default function GameEditor({ gaming, game, onClose }: Props) {
     }
     setSaving(true);
     setMessage('');
-    if (game) {
-      const result = await gaming.updateGame(game.id, {
-        name: form.name,
-        launcher: form.launcher,
-        exe: form.exe,
-        args: form.args,
-        uri: form.uri,
-        process: form.process,
-        genre: form.genre,
-        description: form.description,
-        customCover: cover,
-        customHero: hero,
-      });
-      setSaving(false);
-      if (!result.ok) {
-        setMessage(result.error || 'Das Spiel konnte nicht gespeichert werden.');
-        return;
+    try {
+      if (game) {
+        const result = await gaming.updateGame(game.id, {
+          name: form.name,
+          launcher: form.launcher,
+          exe: form.exe,
+          args: form.args,
+          uri: form.uri,
+          process: form.process,
+          genre: form.genre,
+          description: form.description,
+          customCover: cover,
+          customHero: hero,
+        });
+        if (!result.ok) {
+          setMessage(result.error || 'Das Spiel konnte nicht gespeichert werden.');
+          return;
+        }
+      } else {
+        const result = await gaming.addGame({
+          name: form.name,
+          launcher: form.launcher,
+          exe: form.exe,
+          args: form.args,
+          uri: form.uri,
+          process: form.process,
+          genre: form.genre,
+          description: form.description,
+          coverUrl: form.coverUrl,
+          heroUrl: form.heroUrl,
+          customCover: cover,
+          customHero: hero,
+        });
+        if (!result.ok || !result.game) {
+          setMessage(result.error || 'Das Spiel konnte nicht angelegt werden.');
+          return;
+        }
       }
       onClose();
-      return;
-    }
-    const result = await gaming.addGame({
-      name: form.name,
-      launcher: form.launcher,
-      exe: form.exe,
-      args: form.args,
-      uri: form.uri,
-      process: form.process,
-      genre: form.genre,
-      description: form.description,
-      coverUrl: form.coverUrl,
-      heroUrl: form.heroUrl,
-    });
-    if (!result.ok || !result.game) {
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Das Spiel konnte nicht gespeichert werden.');
+    } finally {
       setSaving(false);
-      setMessage(result.error || 'Das Spiel konnte nicht angelegt werden.');
-      return;
     }
-    if (cover || hero) {
-      const assets = await gaming.updateGame(result.game.id, { customCover: cover, customHero: hero });
-      if (!assets.ok) setMessage(assets.error || 'Das Spiel wurde gespeichert, die Bilder aber nicht übernommen.');
-    }
-    setSaving(false);
-    onClose();
   };
 
   const remove = async () => {
     if (!game) return;
     if (!window.confirm(`„${game.name}“ aus der Bibliothek entfernen? Spielzeit und Sitzungen bleiben erhalten.`)) return;
     setSaving(true);
-    const result = await gaming.removeGame(game.id);
-    setSaving(false);
-    if (!result.ok) {
-      setMessage(result.error || 'Das Spiel konnte nicht entfernt werden.');
-      return;
+    try {
+      const result = await gaming.removeGame(game.id);
+      if (!result.ok) {
+        setMessage(result.error || 'Das Spiel konnte nicht entfernt werden.');
+        return;
+      }
+      onClose();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Das Spiel konnte nicht entfernt werden.');
+    } finally {
+      setSaving(false);
     }
-    onClose();
   };
 
   return (

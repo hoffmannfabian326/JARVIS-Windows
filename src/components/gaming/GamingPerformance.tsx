@@ -110,8 +110,13 @@ export default function GamingPerformance({ gaming }: { gaming: GamingState }) {
           text="Sobald ein Spiel über den Hub oder einen erkannten Prozess läuft, erscheinen hier Live-Werte und der Verlauf."
           action={
             snapshot.games[0] ? (
-              <button type="button" className="gaming-button is-primary" onClick={() => void gaming.launch(snapshot.games[0].id)}>
-                {snapshot.games[0].name} starten
+              <button
+                type="button"
+                className="gaming-button is-primary"
+                onClick={() => void gaming.launch(snapshot.games[0].id)}
+                disabled={gaming.busy === 'launch'}
+              >
+                {gaming.busy === 'launch' ? 'Startet …' : `${snapshot.games[0].name} starten`}
               </button>
             ) : undefined
           }

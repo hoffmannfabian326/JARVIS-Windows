@@ -205,6 +205,8 @@ function detectSteam(registrySteam, errors) {
         if (/steamworks common redistributables|steamvr|proton|steam linux runtime/i.test(acf.name)) continue;
         if (acf.stateFlags && !(Number(acf.stateFlags) & 4)) continue;
         const id = `steam-${acf.appid}`;
+        const installDir = acf.installdir ? path.join(steamapps, 'common', acf.installdir) : '';
+        const exe = installDir ? findExecutable(installDir, []) : '';
         games.push({
           id,
           name: cleanName(acf.name),
@@ -213,7 +215,9 @@ function detectSteam(registrySteam, errors) {
           kind: 'game',
           steamAppId: acf.appid,
           uri: `steam://rungameid/${acf.appid}`,
-          installDir: acf.installdir ? path.join(steamapps, 'common', acf.installdir) : '',
+          installDir,
+          exe: exe || undefined,
+          process: exe ? processName(exe) : undefined,
           coverUrl: `https://cdn.cloudflare.steamstatic.com/steam/apps/${acf.appid}/header.jpg`,
           heroUrl: `https://cdn.cloudflare.steamstatic.com/steam/apps/${acf.appid}/library_hero.jpg`,
           genre: '',
@@ -257,7 +261,7 @@ function readEpicManifest(installDir, appName) {
   if (!itemFile) itemFile = findFirstFile(egstore, ['.item'], 2);
   const item = itemFile ? readJson(itemFile) : null;
   return {
-    name: cleanName(item?.DisplayName || appName.split('').join(''), 'Epic-Spiel'),
+    name: cleanName(item?.DisplayName || String(appName ?? '').replace(/[_-]+/g, ' '), 'Epic-Spiel'),
     executable: item?.LaunchExecutable ? path.join(installDir, item.LaunchExecutable) : '',
     appName: item?.AppName || appName,
   };
@@ -470,7 +474,7 @@ async function detectInstalledGames() {
   ];
   const games = dedupe(groups.flat());
   for (const game of games) {
-    if (game.exe && !exists(game.exe)) game.available = false;
+    if (!game.uri && game.exe && !exists(game.exe)) game.available = false;
   }
   return {
     supported: true,

@@ -109,6 +109,17 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Im versteckten Fenster alle Endlos-Animationen anhalten: Das spart CPU
+  // und ändert nichts am sichtbaren Zustand.
+  useEffect(() => {
+    const apply = () => {
+      document.documentElement.classList.toggle('is-background', document.visibilityState === 'hidden');
+    };
+    apply();
+    document.addEventListener('visibilitychange', apply);
+    return () => document.removeEventListener('visibilitychange', apply);
+  }, []);
+
   const lastJarvis = useMemo(() => {
     for (let i = jarvis.entries.length - 1; i >= 0; i -= 1) {
       if (jarvis.entries[i].role === 'jarvis') return jarvis.entries[i].text;

@@ -438,7 +438,10 @@ function createCompanionWindow(focus = true) {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      backgroundThrottling: false,
+      // Standard-Drosselung: Im Hintergrund halten rAF, Timer und
+      // Animationen an. Mit false meldet die Seite dauerhaft "sichtbar"
+      // und rendert auch minimized mit voller Rate.
+      backgroundThrottling: true,
     },
   });
   companionWin.setAlwaysOnTop(true, 'floating');
@@ -600,7 +603,10 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      backgroundThrottling: false,
+      // Standard-Drosselung: Im Hintergrund halten rAF, Timer und
+      // Animationen an. Mit false meldet die Seite dauerhaft "sichtbar"
+      // und rendert auch minimized mit voller Rate.
+      backgroundThrottling: true,
     },
   });
 

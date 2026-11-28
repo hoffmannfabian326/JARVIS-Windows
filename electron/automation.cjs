@@ -487,7 +487,9 @@ function runPowerShell(script) {
 async function foregroundWindow() {
   if (process.platform !== 'win32') return null;
   const now = Date.now();
-  if (now - lastForegroundAt < 2500) return foregroundCache;
+  // Das PowerShell-Skript kompiliert bei jedem Start C# — deshalb höchstens
+  // alle sechs Sekunden neu abfragen (der Tick läuft im Fünf-Sekunden-Takt).
+  if (now - lastForegroundAt < 6000) return foregroundCache;
   lastForegroundAt = now;
   const raw = await runPowerShell(powershellScript());
   if (!raw || typeof raw !== 'object') {
@@ -516,7 +518,7 @@ async function foregroundWindow() {
 }
 
 async function scanProcesses(now) {
-  if (now - lastProcessScan < 8000 && processCache.length) return processCache;
+  if (now - lastProcessScan < 12_000 && processCache.length) return processCache;
   lastProcessScan = now;
   try {
     const result = await si.processes();
@@ -532,7 +534,7 @@ async function scanProcesses(now) {
 
 async function refreshMetrics(now, idleSeconds) {
   const quiet = idleSeconds > 60;
-  const interval = quiet ? 30_000 : 6000;
+  const interval = quiet ? 45_000 : 10_000;
   if (now - lastMetricsAt < interval || !refs.sampleSystem) return metricsCache;
   lastMetricsAt = now;
   try {

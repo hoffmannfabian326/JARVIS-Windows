@@ -350,6 +350,8 @@ export interface GamingGameInput {
   description?: string;
   coverUrl?: string;
   heroUrl?: string;
+  customCover?: string;
+  customHero?: string;
 }
 
 export interface DesktopBridge {

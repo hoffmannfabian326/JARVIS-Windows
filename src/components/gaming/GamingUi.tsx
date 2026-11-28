@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { GamingGame } from '../../lib/gaming';
 import { launcherLabel } from '../../lib/gaming';
 
@@ -15,9 +15,33 @@ export function GameArt({
   requestArtwork: (gameId: string, kind: 'cover' | 'hero') => void;
   className?: string;
 }) {
+  const artRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
+
+  // Bilder werden erst angefragt, wenn die Karte tatsächlich sichtbar wird.
+  // Das HTML-Attribut loading="lazy" allein verhindert keine IPC-Downloads.
   useEffect(() => {
-    requestArtwork(game.id, kind);
-  }, [game.id, kind, requestArtwork]);
+    const node = artRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '160px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (visible) requestArtwork(game.id, kind);
+  }, [game.id, kind, requestArtwork, visible]);
 
   const source = artwork[`${game.id}:${kind}`];
   const initials = game.name
@@ -29,7 +53,7 @@ export function GameArt({
     .toUpperCase();
 
   return (
-    <div className={`game-art ${className} ${source ? 'has-image' : ''}`}>
+    <div ref={artRef} className={`game-art ${className} ${source ? 'has-image' : ''}`}>
       {source ? (
         <img src={source} alt={`Artwork von ${game.name}`} loading="lazy" draggable={false} />
       ) : (
@@ -57,6 +81,14 @@ export function GamingModal({
   onClose: () => void;
   wide?: boolean;
 }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div className="gaming-modal-layer" role="presentation">
       <button type="button" className="gaming-modal-backdrop" aria-label="Dialog schließen" onClick={onClose} />
@@ -158,10 +190,9 @@ export function Sparkline({
   color?: string;
   height?: number;
 }) {
-  const usable = values.map((value, index) => ({ value, index })).filter((entry) => entry.value != null) as Array<{
-    value: number;
-    index: number;
-  }>;
+  const usable = values
+    .map((value, index) => ({ value, index }))
+    .filter((entry): entry is { value: number; index: number } => entry.value != null && Number.isFinite(entry.value));
   if (usable.length < 2) {
     return <div className="gaming-spark is-empty">Noch zu wenig Messwerte</div>;
   }

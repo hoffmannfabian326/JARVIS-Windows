@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getDesktop, type TelemetrySample } from '../lib/desktop';
 
 const HISTORY = 28;
-const INTERVAL_MS = 2000;
+const INTERVAL_MS = 3000;
 
 export interface TelemetryState {
   supported: boolean;
@@ -53,6 +53,9 @@ export function useTelemetry(): TelemetryState {
     if (!desktop || consent !== true) return undefined;
     let alive = true;
     const pull = async () => {
+      // Im Hintergrund keine Systemabfragen: Die WMI-/nvidia-smi-Aufrufe
+      // kosten sonst dauerhaft CPU, obwohl niemand die Werte sieht.
+      if (document.visibilityState !== 'visible') return;
       try {
         const next = await desktop.sampleSystem();
         if (alive && next) apply(next);
@@ -62,9 +65,15 @@ export function useTelemetry(): TelemetryState {
     };
     void pull();
     const timer = window.setInterval(() => void pull(), INTERVAL_MS);
+    // Beim Zurückkehren sofort frisch messen statt bis zum nächsten Takt warten.
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void pull();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [apply, consent, desktop, tick]);
 

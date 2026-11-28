@@ -54,13 +54,38 @@ function SourceEditor({
       return;
     }
     setSaving(true);
-    const result = await gaming.saveSource(draft);
-    setSaving(false);
-    if (!result.ok) {
-      setMessage(result.error || 'Die Quelle konnte nicht gespeichert werden.');
-      return;
+    setMessage('');
+    try {
+      const result = await gaming.saveSource(draft);
+      if (!result.ok) {
+        setMessage(result.error || 'Die Quelle konnte nicht gespeichert werden.');
+        return;
+      }
+      onClose();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Die Quelle konnte nicht gespeichert werden.');
+    } finally {
+      setSaving(false);
     }
-    onClose();
+  };
+
+  const remove = async () => {
+    if (!source) return;
+    if (!window.confirm(`Quelle „${source.name}“ löschen?`)) return;
+    setSaving(true);
+    setMessage('');
+    try {
+      const result = await gaming.removeSource(source.id);
+      if (!result.ok) {
+        setMessage(result.error || 'Die Quelle konnte nicht gelöscht werden.');
+        return;
+      }
+      onClose();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Die Quelle konnte nicht gelöscht werden.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -70,6 +95,11 @@ function SourceEditor({
       onClose={onClose}
       footer={
         <>
+          {source ? (
+            <button type="button" className="gaming-button is-danger" onClick={() => void remove()} disabled={saving}>
+              Quelle löschen
+            </button>
+          ) : null}
           <span className="gaming-spacer" />
           <button type="button" className="gaming-button is-ghost" onClick={onClose}>
             Abbrechen
@@ -120,6 +150,7 @@ export function GamingNews({ gaming, scope = 'general' }: { gaming: GamingState;
   const snapshot = gaming.snapshot;
   const [editing, setEditing] = useState<GamingSource | 'new' | null>(null);
   const sources = snapshot.sources.filter((source) => source.game === scope);
+  const activeSources = sources.filter((source) => source.enabled);
   const articles = snapshot.articles.filter((article) =>
     scope === 'wow' ? article.game === 'wow' : article.game !== 'wow',
   );
@@ -135,8 +166,8 @@ export function GamingNews({ gaming, scope = 'general' }: { gaming: GamingState;
           <p>
             {articles.length
               ? `${articles.length} ${articles.length === 1 ? 'Meldung' : 'Meldungen'} aus ${
-                  sources.filter((source) => source.enabled).length
-                } ${sources.filter((source) => source.enabled).length === 1 ? 'aktiver Quelle' : 'aktiven Quellen'}.`
+                  activeSources.length
+                } ${activeSources.length === 1 ? 'aktiver Quelle' : 'aktiven Quellen'}.`
               : 'Konfiguriere RSS-Quellen, um Meldungen zu laden. Es werden keine Inhalte erfunden.'}
           </p>
         </div>
@@ -148,7 +179,7 @@ export function GamingNews({ gaming, scope = 'general' }: { gaming: GamingState;
             type="button"
             className="gaming-button is-primary"
             onClick={() => void gaming.refreshNews()}
-            disabled={!sources.length || gaming.busy === 'news'}
+            disabled={!activeSources.length || gaming.busy === 'news'}
           >
             {gaming.busy === 'news' ? 'Lädt …' : 'News aktualisieren'}
           </button>
@@ -211,7 +242,12 @@ export function GamingNews({ gaming, scope = 'general' }: { gaming: GamingState;
           }
           action={
             sources.length ? (
-              <button type="button" className="gaming-button is-primary" onClick={() => void gaming.refreshNews()} disabled={gaming.busy === 'news'}>
+              <button
+                type="button"
+                className="gaming-button is-primary"
+                onClick={() => void gaming.refreshNews()}
+                disabled={!activeSources.length || gaming.busy === 'news'}
+              >
                 Jetzt laden
               </button>
             ) : (
@@ -280,13 +316,19 @@ function GuideEditor({
       return;
     }
     setSaving(true);
-    const result = await gaming.saveGuide(draft);
-    setSaving(false);
-    if (!result.ok) {
-      setMessage(result.error || 'Der Guide konnte nicht gespeichert werden.');
-      return;
+    setMessage('');
+    try {
+      const result = await gaming.saveGuide(draft);
+      if (!result.ok) {
+        setMessage(result.error || 'Der Guide konnte nicht gespeichert werden.');
+        return;
+      }
+      onClose();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Der Guide konnte nicht gespeichert werden.');
+    } finally {
+      setSaving(false);
     }
-    onClose();
   };
 
   return (

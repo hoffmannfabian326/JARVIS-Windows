@@ -66,6 +66,16 @@ export default function GamingHub({
   const [editing, setEditing] = useState<GamingGame | 'new' | null>(null);
   const [detail, setDetail] = useState<GamingGame | null>(null);
   const [profileGameId, setProfileGameId] = useState<string | undefined>();
+  // Der Dialog hält sonst eine alte Spielkopie und würde z. B. beim Favoriten
+  // mehrfach denselben alten Wert senden.
+  const detailGame = detail ? gaming.snapshot.games.find((game) => game.id === detail.id) || null : null;
+  const activeGame = gaming.snapshot.activeSession
+    ? gaming.snapshot.games.find((game) => game.id === gaming.snapshot.activeSession?.gameId)
+    : undefined;
+  const activeIsWow = Boolean(
+    gaming.snapshot.activeSession &&
+      (/world of warcraft|\bwow\b/i.test(gaming.snapshot.activeSession.gameName) || /wow/i.test(activeGame?.process || '')),
+  );
 
   useEffect(() => {
     if (open) setTab(initialTab);
@@ -79,11 +89,11 @@ export default function GamingHub({
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !editing && !detail) onClose();
+      if (event.key === 'Escape' && !editing && !detailGame) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, editing, detail, onClose]);
+  }, [open, editing, detailGame, onClose]);
 
   const layoutProfile = gaming.snapshot.profiles.find(
     (profile) => profile.gameId === (gaming.snapshot.activeSession?.gameId || gaming.snapshot.settings.selectedGameId),
@@ -93,6 +103,9 @@ export default function GamingHub({
   const navigate = (next: GamingTab) => {
     setDetail(null);
     setEditing(null);
+    // Ein Profil-Kontext gilt nur für den direkten Sprung in die Profile.
+    // Beim Verlassen (oder erneutem Öffnen) fällt die Auswahl auf das Spiel zurück.
+    if (next !== 'profiles' || tab === 'profiles') setProfileGameId(undefined);
     setTab(next);
   };
 
@@ -127,7 +140,7 @@ export default function GamingHub({
                       {entry.icon}
                     </i>
                     <span>{entry.label}</span>
-                    {entry.id === 'wow' && gaming.snapshot.activeSession ? <b className="gaming-nav-live" /> : null}
+                    {entry.id === 'wow' && activeIsWow ? <b className="gaming-nav-live" /> : null}
                   </button>
                 ))}
               </div>
@@ -143,7 +156,7 @@ export default function GamingHub({
               </div>
             </div>
             <div className="gaming-side-actions">
-              <button type="button" onClick={() => void gaming.openCompanion()}>
+              <button type="button" onClick={() => void gaming.openCompanion()} disabled={!gaming.supported}>
                 Companion
               </button>
               <button type="button" onClick={onClose}>
@@ -161,7 +174,7 @@ export default function GamingHub({
         <main className="gaming-main">
           <header className="gaming-topline">
             <div>
-              <span className="gaming-eyebrow">GAMING COMMAND · {gaming.snapshot.automationMode.toUpperCase()}</span>
+              <span className="gaming-eyebrow">GAMING COMMAND · {(gaming.snapshot.automationMode || 'neutral').toUpperCase()}</span>
               <strong>{TITLES[tab]}</strong>
             </div>
             <div className="gaming-topline-actions">
@@ -218,7 +231,16 @@ export default function GamingHub({
             ) : null}
 
             {!gaming.loading && tab === 'overview' ? (
-              <GamingOverview gaming={gaming} onNavigate={(target) => navigate(target)} onInspect={setDetail} onAdd={() => setEditing('new')} />
+              <GamingOverview
+                gaming={gaming}
+                onNavigate={(target) => navigate(target)}
+                onInspect={setDetail}
+                onAdd={() => setEditing('new')}
+                onOpenProfile={(game) => {
+                  setProfileGameId(game.id);
+                  navigate('profiles');
+                }}
+              />
             ) : null}
             {!gaming.loading && (tab === 'library' || tab === 'recent' || tab === 'favorites') ? (
               <GamingLibrary
@@ -249,10 +271,10 @@ export default function GamingHub({
         />
       ) : null}
 
-      {detail ? (
+      {detailGame ? (
         <GamingGameDetail
           gaming={gaming}
-          game={detail}
+          game={detailGame}
           onClose={() => setDetail(null)}
           onEdit={(game) => {
             setDetail(null);

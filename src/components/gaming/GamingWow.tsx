@@ -39,7 +39,8 @@ export default function GamingWow({ gaming }: { gaming: GamingState }) {
   const [message, setMessage] = useState('');
 
   const wowArticles = snapshot.articles.filter((article) => article.game === 'wow').slice(0, 4);
-  const wowGuides = snapshot.guides.filter((guide) => guide.game === 'wow').slice(0, 4);
+  const allWowGuides = snapshot.guides.filter((guide) => guide.game === 'wow');
+  const wowGuides = allWowGuides.slice(0, 4);
   const events = [...wow.events].sort((a, b) => a.at - b.at);
 
   const saveLauncher = async () => {
@@ -110,7 +111,12 @@ export default function GamingWow({ gaming }: { gaming: GamingState }) {
           <p>Server-News, Guides, Raid-Termine, Charaktere und Notizen — lokal organisiert, deutschsprachig priorisiert.</p>
         </div>
         <div className="gaming-head-actions">
-          <button type="button" className="gaming-button is-ghost" onClick={() => void gaming.refreshNews()} disabled={gaming.busy === 'news'}>
+          <button
+            type="button"
+            className="gaming-button is-ghost"
+            onClick={() => void gaming.refreshNews()}
+            disabled={gaming.busy === 'news' || !snapshot.sources.some((source) => source.game === 'wow' && source.enabled)}
+          >
             News aktualisieren
           </button>
           <button type="button" className="gaming-button is-primary" onClick={() => void gaming.launchWow()} disabled={!wow.launcherPath || gaming.busy === 'wowLaunch'}>
@@ -159,7 +165,7 @@ export default function GamingWow({ gaming }: { gaming: GamingState }) {
                 <small>Termine</small>
               </span>
               <span>
-                <strong>{wowGuides.length}</strong>
+                <strong>{allWowGuides.length}</strong>
                 <small>Guides</small>
               </span>
             </div>

@@ -176,7 +176,7 @@ export function GamingLibrary({
                         event.stopPropagation();
                         void gaming.launch(game.id);
                       }}
-                      disabled={Boolean(snapshot.activeSession)}
+                      disabled={Boolean(snapshot.activeSession) || gaming.busy === 'launch'}
                     >
                       Spielen
                     </button>
@@ -247,7 +247,7 @@ export function GamingLibrary({
                     event.stopPropagation();
                     void gaming.launch(game.id);
                   }}
-                  disabled={Boolean(snapshot.activeSession)}
+                  disabled={Boolean(snapshot.activeSession) || gaming.busy === 'launch'}
                 >
                   Start
                 </button>
@@ -320,7 +320,7 @@ export function GamingGameDetail({
               type="button"
               className="gaming-button is-primary"
               onClick={() => void gaming.launch(game.id)}
-              disabled={Boolean(snapshot.activeSession)}
+              disabled={Boolean(snapshot.activeSession) || gaming.busy === 'launch'}
             >
               Spielen
             </button>
