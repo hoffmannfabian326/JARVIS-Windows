@@ -11,6 +11,8 @@
  * fertigen Treffer. Anbieter erhalten die Suchanfrage, nie API-Keys des Modells.
  */
 
+import { fetchOutbound } from './net-fetch.mjs';
+
 const DEFAULT_COUNT = 5;
 const MAX_COUNT = 8;
 const CACHE_TTL_MS = 5 * 60_000;
@@ -122,7 +124,7 @@ export function searchProviderInfo(config) {
 }
 
 async function fetchLimited(url, config, headers = {}) {
-  const response = await fetch(url, {
+  const response = await fetchOutbound(url, {
     headers: {
       'User-Agent': USER_AGENT,
       'Accept-Language': 'de-DE,de;q=0.9,en;q=0.5',
@@ -186,7 +188,7 @@ async function searchBrave(query, config) {
     text_decorations: 'false',
     safesearch: 'moderate',
   });
-  const response = await fetch(`https://api.search.brave.com/res/v1/web/search?${params.toString()}`, {
+  const response = await fetchOutbound(`https://api.search.brave.com/res/v1/web/search?${params.toString()}`, {
     headers: {
       Accept: 'application/json',
       'Accept-Encoding': 'gzip',
@@ -206,7 +208,7 @@ async function searchBrave(query, config) {
 }
 
 async function searchTavily(query, config) {
-  const response = await fetch('https://api.tavily.com/search', {
+  const response = await fetchOutbound('https://api.tavily.com/search', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -238,7 +240,7 @@ async function searchSearxng(query, config) {
   url.searchParams.set('q', query);
   url.searchParams.set('format', 'json');
   url.searchParams.set('language', 'de');
-  const response = await fetch(url, {
+  const response = await fetchOutbound(url, {
     headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
     signal: AbortSignal.timeout(config.timeoutMs),
   });

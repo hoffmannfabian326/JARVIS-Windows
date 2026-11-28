@@ -355,6 +355,9 @@ await test('Release-Konfiguration passt zum Auto-Updater', () => {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 
   assert.ok(pkg.dependencies['electron-updater'], 'electron-updater muss eine Laufzeit-Abhängigkeit sein');
+  assert.ok(pkg.dependencies.undici, 'undici muss für den Proxy-Weg mitgeliefert werden');
+  assert.ok(yml.includes('net-fetch.mjs'), 'net-fetch.mjs muss im Paket liegen');
+  assert.ok(yml.includes('node_modules/undici/**'), 'undici muss im Paket liegen');
   assert.ok(yml.includes('provider: generic'), 'Updater braucht einen generischen Kanal');
   assert.ok(
     yml.includes('https://github.com/hoffmannfabian326/JARVIS-Windows/releases/latest/download'),
@@ -630,6 +633,10 @@ await test('Proxy meldet Status und lehnt Bildanfrage ohne Key ab', async () => 
       body: JSON.stringify({ question: 'Hallo' }),
     });
     assert.equal(chat.status, 503);
+
+    const modelTest = await fetch(`http://127.0.0.1:${port}/api/model-test`, { method: 'POST' });
+    assert.equal(modelTest.status, 200);
+    assert.equal((await modelTest.json()).error, 'no_key');
   } finally {
     child.kill();
     rmSync(dir, { recursive: true, force: true });
@@ -1498,6 +1505,245 @@ await test('Proxy erkennt einen echten Verbindungsfehler weiterhin als Netzfehle
     assert.equal((await response.json()).error, 'network');
   } finally {
     child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('Ausgehender fetch nutzt einen HTTP-Proxy aus der Umgebung', async () => {
+  let seenUrl = '';
+  const proxy = createServer((req, res) => {
+    seenUrl = String(req.url || '');
+    res.writeHead(200, { 'Content-Type': 'text/plain', Connection: 'close' });
+    res.end('via-proxy');
+  });
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const proxyPort = proxy.address().port;
+  const before = {
+    HTTP_PROXY: process.env.HTTP_PROXY,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    NO_PROXY: process.env.NO_PROXY,
+    http_proxy: process.env.http_proxy,
+    https_proxy: process.env.https_proxy,
+    no_proxy: process.env.no_proxy,
+  };
+  process.env.HTTP_PROXY = `http://127.0.0.1:${proxyPort}`;
+  process.env.HTTPS_PROXY = `http://127.0.0.1:${proxyPort}`;
+  process.env.NO_PROXY = '';
+
+  try {
+    const net = await import(`../net-fetch.mjs?proxy-test=${Date.now()}`);
+    const response = await net.fetchOutbound('http://example.invalid/probe?x=1', {
+      signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(await response.text(), 'via-proxy');
+    assert.match(seenUrl, /^http:\/\/example\.invalid\/probe\?x=1$/);
+
+    const status = net.outboundStatus();
+    assert.equal(status.mode, 'env');
+    assert.match(status.proxy, new RegExp(`127\\.0\\.0\\.1:${proxyPort}`));
+    assert.doesNotMatch(JSON.stringify(status), /secret/);
+
+    // Auch Werte aus der .env werden übernommen, ohne process.env zu verändern.
+    net.configureOutbound({
+      HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+      HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
+      NO_PROXY: '',
+    });
+    assert.equal(net.outboundStatus().mode, 'env');
+
+    assert.equal(net.describeNetworkError({ cause: { code: 'ENOTFOUND' } }), 'DNS-Auflösung fehlgeschlagen');
+    assert.equal(net.describeNetworkError({ cause: { code: 'ECONNREFUSED' } }), 'Verbindung vom Ziel abgelehnt');
+    assert.match(net.describeNetworkError({ cause: { code: 'CERT_HAS_EXPIRED' } }), /TLS-Zertifikat/);
+  } finally {
+    proxy.closeAllConnections?.();
+    proxy.close();
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+await test('Windows-Proxy-Einstellungen werden ohne Zugangsdaten gelesen', async () => {
+  const net = await import(`../net-fetch.mjs?win-proxy-test=${Date.now()}`);
+  const header = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\n';
+  const enabled = net.parseWindowsProxySettings(
+    `${header}    ProxyEnable    REG_DWORD    0x1\n` +
+      '    ProxyServer    REG_SZ    http=127.0.0.1:7890;https=127.0.0.1:7890\n' +
+      '    ProxyOverride    REG_SZ    <local>;*.intern\n',
+  );
+  assert.match(enabled.proxy, /^http:\/\/127\.0\.0\.1:7890\/?$/);
+  assert.equal(enabled.bypass, '<local>;*.intern');
+  assert.equal(enabled.pac, false);
+  assert.equal(enabled.unsupported, false);
+
+  const socks = net.parseWindowsProxySettings(
+    `${header}    ProxyEnable    REG_DWORD    0x1\n` +
+      '    ProxyServer    REG_SZ    socks=127.0.0.1:1080\n',
+  );
+  assert.equal(socks.proxy, '');
+  assert.equal(socks.unsupported, true);
+
+  const disabled = net.parseWindowsProxySettings(
+    `${header}    ProxyEnable    REG_DWORD    0x0\n` +
+      '    ProxyServer    REG_SZ    127.0.0.1:7890\n',
+  );
+  assert.equal(disabled.proxy, '');
+  assert.equal(disabled.unsupported, false);
+});
+
+await test('Sprachmodell-Live-Test prüft einen echten Modellaufruf', async () => {
+  let mode = 'ok';
+  let seen = null;
+  const mock = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      seen = raw ? JSON.parse(raw) : null;
+      if (mode === 'auth') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'invalid api key' } }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'OK' } }] }));
+    });
+  });
+  await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.address().port;
+
+  const dir = tempDir('jarvis-model-test-');
+  const envFile = join(dir, '.env');
+  writeFileSync(envFile, 'AI_PROVIDER=gemini\nGEMINI_API_KEY=test-key\n');
+  const port = 24500 + Math.floor(Math.random() * 200);
+
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      JARVIS_ENV_FILE: envFile,
+      JARVIS_DATA_DIR: dir,
+      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      AI_MODEL: 'test-model',
+    },
+    stdio: 'ignore',
+  });
+
+  try {
+    let health = null;
+    for (let attempt = 0; attempt < 40 && !health; attempt += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (response.ok) health = await response.json();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(health, 'Server wurde nicht erreichbar');
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/model-test`, { method: 'POST' });
+    assert.equal(response.status, 200);
+    const first = await response.json();
+    assert.equal(first.ok, true);
+    assert.equal(first.providerId, 'gemini');
+    assert.equal(first.model, 'test-model');
+    assert.equal(first.answer, 'OK');
+    assert.equal(typeof first.latencyMs, 'number');
+    assert.equal(typeof first.network?.mode, 'string');
+
+    // Der Test bleibt günstig: kein Werkzeug-Schema, keine Denkstufe, kleines Limit.
+    assert.equal(seen.max_tokens, 64);
+    assert.equal(seen.tools, undefined);
+    assert.equal(seen.tool_choice, undefined);
+    assert.equal(seen.reasoning_effort, undefined);
+    assert.equal(seen.stream, undefined);
+    assert.match(String(seen.messages?.[0]?.content ?? ''), /OK/);
+
+    const usage = await (await fetch(`http://127.0.0.1:${port}/api/usage`)).json();
+    assert.equal(usage.today.requests, 1);
+
+    mode = 'auth';
+    const denied = await fetch(`http://127.0.0.1:${port}/api/model-test`, { method: 'POST' });
+    assert.equal(denied.status, 200);
+    const second = await denied.json();
+    assert.equal(second.ok, false);
+    assert.equal(second.error, 'auth');
+    assert.equal(second.status, 401);
+    assert.equal(second.providerId, 'gemini');
+    assert.equal(second.provider, 'Gemini');
+    assert.equal(second.model, 'test-model');
+    assert.doesNotMatch(JSON.stringify(second), /test-key/);
+  } finally {
+    child.kill();
+    mock.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('Live-Test nennt den zuletzt versuchten Anbieter', async () => {
+  let calls = 0;
+  const mock = createServer((req, res) => {
+    calls += 1;
+    req.resume();
+    if (calls === 1) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'invalid api key' } }));
+      return;
+    }
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'boom' } }));
+  });
+  await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.address().port;
+
+  const dir = tempDir('jarvis-model-last-');
+  const envFile = join(dir, '.env');
+  writeFileSync(envFile, 'AI_PROVIDER=gemini\nGEMINI_API_KEY=test-key\nZAI_API_KEY=test-key\n');
+  const port = 24700 + Math.floor(Math.random() * 200);
+
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      JARVIS_ENV_FILE: envFile,
+      JARVIS_DATA_DIR: dir,
+      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      AI_MODEL: 'test-model',
+      OLLAMA_BASE_URL: 'http://127.0.0.1:1',
+    },
+    stdio: 'ignore',
+  });
+
+  try {
+    let health = null;
+    for (let attempt = 0; attempt < 40 && !health; attempt += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (response.ok) health = await response.json();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(health, 'Server wurde nicht erreichbar');
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/model-test`, { method: 'POST' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.ok, false);
+    // Die Fehlerklasse stammt vom ersten Anbieter (401), genannt wird der
+    // zuletzt tatsächlich versuchte (Z.ai mit 500).
+    assert.equal(result.error, 'auth');
+    assert.equal(result.providerId, 'zai');
+    assert.equal(result.provider, 'Z.ai');
+    assert.equal(result.model, 'test-model');
+    assert.deepEqual(result.tried, ['gemini', 'zai']);
+  } finally {
+    child.kill();
+    mock.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

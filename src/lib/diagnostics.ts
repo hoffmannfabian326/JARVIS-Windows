@@ -1,4 +1,9 @@
-import { getDesktop, type DiagnoseCheck, type ElevenLabsTestResult } from './desktop';
+import {
+  getDesktop,
+  type DiagnoseCheck,
+  type ElevenLabsTestResult,
+  type ModelTestResult,
+} from './desktop';
 
 export interface ClientError {
   at: number;
@@ -16,6 +21,8 @@ export interface ReportSheet {
   logFile?: string;
   /** null = Desktop-App, Test noch nicht gestartet; undefined = kein Desktop. */
   voiceTest?: ElevenLabsTestResult | null;
+  /** null = Desktop-App, Modelltest noch nicht gestartet; undefined = kein Desktop. */
+  modelTest?: ModelTestResult | null;
 }
 
 const recent: ClientError[] = [];
@@ -135,6 +142,31 @@ export function formatReport(sheet: ReportSheet): string {
       lines.push(`  Stimme: ${sheet.voiceTest.voiceId} · Modell: ${sheet.voiceTest.modelId}`);
       lines.push(`  Ergebnis: ${sheet.voiceTest.summary}`);
       for (const check of sheet.voiceTest.checks) {
+        lines.push(`  [${STATUS_LABEL[check.status]}] ${check.label}: ${check.detail}`);
+        if (check.hint) lines.push(`         → ${check.hint}`);
+      }
+    }
+  }
+
+  if (sheet.modelTest !== undefined) {
+    lines.push('', 'Sprachmodell-Live-Test');
+    if (!sheet.modelTest) {
+      lines.push('  noch nicht ausgeführt — im Fehlerprogramm „Modell jetzt prüfen“ drücken');
+    } else {
+      const test = sheet.modelTest;
+      const at = new Date(test.at).toLocaleString('de-DE', { hour12: false });
+      const latency =
+        test.latencyMs >= 1000
+          ? `${(test.latencyMs / 1000).toFixed(1)} s`
+          : `${Math.round(test.latencyMs)} ms`;
+      lines.push(`  Zeitpunkt: ${at}`);
+      if (test.provider || test.model) {
+        const target = `${test.provider || 'Anbieter unbekannt'} · ${test.model || 'Modell unbekannt'}`;
+        lines.push(`  ${test.ok ? 'Anbieter' : 'Zuletzt versucht'}: ${target}`);
+      }
+      if (test.latencyMs > 0) lines.push(`  Antwortzeit: ${latency}`);
+      lines.push(`  Ergebnis: ${test.summary}`);
+      for (const check of test.checks) {
         lines.push(`  [${STATUS_LABEL[check.status]}] ${check.label}: ${check.detail}`);
         if (check.hint) lines.push(`         → ${check.hint}`);
       }

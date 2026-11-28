@@ -25,10 +25,13 @@ files:
   - usage.mjs
   - websearch.mjs
   - tooling.mjs
+  - net-fetch.mjs
   - package.json
   # Native Streaming-STT (inkl. plattformspezifischer Addon-Pakete).
   # Fehlt das optionale Paket, bleibt der SAPI-Weg unverändert.
   - node_modules/sherpa-onnx-*/**
+  # Proxy-fähiger fetch für Modell- und Suchanfragen.
+  - node_modules/undici/**
   # Das Weckwort braucht nur die SIMD-WASM-Variante ohne JSEP/Asyncify/JSPI.
   # Alles andere aus onnxruntime-web/dist summiert sich auf ~120 MB.
   - "!node_modules/onnxruntime-web/dist/*.map"

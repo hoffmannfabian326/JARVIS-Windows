@@ -2,6 +2,13 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync, watch } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  configureOutbound,
+  describeNetworkError,
+  fetchOutbound,
+  outboundStatus,
+  refreshOutbound,
+} from './net-fetch.mjs';
 import { formatSearchPayload, resolveSearchConfig, searchWeb } from './websearch.mjs';
 import * as llmUsage from './usage.mjs';
 import {
@@ -190,6 +197,9 @@ function refreshConfig({ log = true } = {}) {
   config.maxOutput = first?.maxOutput || 0;
   config.local = Boolean(first?.local);
   searchConfig = resolveSearchConfig({ ...readEnvFile(), ...process.env });
+  // Proxy-Einstellungen können sich zwischen zwei Konfigurationsläufen ändern.
+  // .env hat hier keinen Vorrang vor process.env, wird aber mitgelesen.
+  configureOutbound({ ...fileEnv, ...process.env });
 
   if (log) {
     const names = chain.map((entry) => entry.provider).join(' → ') || 'keiner';
@@ -212,7 +222,9 @@ let localCache = { at: 0, reachable: false, models: [] };
 async function probeLocal(force = false) {
   if (!force && Date.now() - localCache.at < 15_000) return localCache;
   try {
-    const response = await fetch(`${OLLAMA_BASE}/api/tags`, { signal: AbortSignal.timeout(900) });
+    const response = await fetchOutbound(`${OLLAMA_BASE}/api/tags`, {
+      signal: AbortSignal.timeout(900),
+    });
     const data = await response.json().catch(() => null);
     const models = Array.isArray(data?.models)
       ? data.models.map((entry) => String(entry?.name ?? '')).filter(Boolean)
@@ -277,7 +289,16 @@ function estimateUsage(messages, content) {
 /** Führt einen Modellaufruf aus und wechselt bei einem Ausfall den Anbieter. */
 async function callModel(
   messages,
-  { withTools = true, maxTokens = 260, stream = false, onDelta, pin = '', vision = false, temperature = 0.45 } = {},
+  {
+    withTools = true,
+    maxTokens = 260,
+    stream = false,
+    onDelta,
+    pin = '',
+    vision = false,
+    temperature = 0.45,
+    test = false,
+  } = {},
 ) {
   const candidates = orderedCandidates({ vision, pin });
   if (candidates.length === 0) {
@@ -286,6 +307,9 @@ async function callModel(
 
   let last = null;
   let best = null;
+  // Für die Diagnose zählt der zuletzt tatsächlich angesprochene Anbieter,
+  // nicht der Anbieter mit der höchsten Fehlerpriorität.
+  let lastAttempt = null;
   const priority = { auth: 4, quota: 3, timeout: 2, network: 1, upstream: 0 };
   const tries = [];
 
@@ -296,9 +320,13 @@ async function callModel(
     if (candidate.providerId === 'ollama' && !(await probeLocal()).reachable) continue;
 
     tries.push(candidate.providerId);
+    lastAttempt = candidate;
+    // Der Live-Test im Fehlerprogramm soll günstig bleiben: keine Denkstufe
+    // und ein kleines Ausgabelimit, unabhängig vom Anbieter-Preset.
+    const target = test ? { ...candidate, reasoning: '', maxOutput: 64 } : candidate;
     const result = stream
-      ? await chatCompletionStream(candidate, messages, { withTools, maxTokens, temperature }, onDelta)
-      : await chatCompletion(candidate, messages, { withTools, maxTokens, temperature });
+      ? await chatCompletionStream(target, messages, { withTools, maxTokens, temperature }, onDelta)
+      : await chatCompletion(target, messages, { withTools, maxTokens, temperature });
 
     if (result.ok) {
       cooldowns.delete(candidate.providerId);
@@ -347,6 +375,8 @@ async function callModel(
     status: best?.status || last?.status || 502,
     error: best?.error || 'upstream',
     detail: best?.detail || last?.detail,
+    reason: best?.reason || last?.reason || '',
+    provider: lastAttempt || best?.provider || null,
     tries,
   };
 }
@@ -492,7 +522,7 @@ async function chatCompletion(
 
   let response;
   try {
-    response = await fetch(`${effective.base}/chat/completions`, {
+    response = await fetchOutbound(`${effective.base}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -503,14 +533,24 @@ async function chatCompletion(
     });
   } catch (error) {
     const aborted = error?.name === 'TimeoutError' || error?.name === 'AbortError';
-    return { ok: false, status: aborted ? 504 : 502, detail: aborted ? 'timeout' : 'network' };
+    return {
+      ok: false,
+      status: aborted ? 504 : 502,
+      detail: aborted ? 'timeout' : 'network',
+      reason: aborted ? '' : describeNetworkError(error),
+    };
   }
 
   let raw;
   try {
     raw = await response.text();
-  } catch {
-    return { ok: false, status: 502, detail: 'network' };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 502,
+      detail: 'network',
+      reason: describeNetworkError(error),
+    };
   }
   if (!response.ok) {
     return { ok: false, status: response.status, detail: raw.slice(0, 500) };
@@ -556,7 +596,7 @@ async function chatCompletionStream(
       stream: true,
       withUsage,
     });
-    return fetch(`${effective.base}/chat/completions`, {
+    return fetchOutbound(`${effective.base}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -572,7 +612,12 @@ async function chatCompletionStream(
     response = await send(true);
   } catch (error) {
     const aborted = error?.name === 'TimeoutError' || error?.name === 'AbortError';
-    return { ok: false, status: aborted ? 504 : 502, detail: aborted ? 'stream_timeout' : 'network' };
+    return {
+      ok: false,
+      status: aborted ? 504 : 502,
+      detail: aborted ? 'stream_timeout' : 'network',
+      reason: aborted ? '' : describeNetworkError(error),
+    };
   }
 
   if (!response.ok) {
@@ -582,8 +627,13 @@ async function chatCompletionStream(
       try {
         response = await send(false);
         if (!response.ok) detail = (await response.text()).slice(0, 500);
-      } catch {
-        return { ok: false, status: 502, detail: 'network' };
+      } catch (error) {
+        return {
+          ok: false,
+          status: 502,
+          detail: 'network',
+          reason: describeNetworkError(error),
+        };
       }
     }
     if (!response.ok) {
@@ -777,6 +827,57 @@ const server = createServer(async (req, res) => {
         searchKeyless: searchConfig.keyless,
         providers,
         active: providers.find((entry) => entry.ready)?.id || '',
+        network: outboundStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && req.url === '/api/model-test') {
+      req.resume();
+      // Ein neu gestarteter Proxy soll ohne App-Neustart erkannt werden.
+      refreshOutbound();
+      const at = Date.now();
+      const cloudReady = chain.some((entry) => entry.key && entry.providerId !== 'ollama');
+      const local = cloudReady ? null : await probeLocal(true);
+      if (!cloudReady && !local.reachable) {
+        send(res, 200, { ok: false, at, error: 'no_key', network: outboundStatus() });
+        return;
+      }
+
+      const started = Date.now();
+      const result = await callModel(
+        [{ role: 'user', content: 'Antworte mit genau: OK' }],
+        { withTools: false, maxTokens: 32, temperature: 0, test: true },
+      );
+      const latencyMs = Math.max(0, Date.now() - started);
+
+      if (!result.ok) {
+        send(res, 200, {
+          ok: false,
+          at,
+          error: result.error || 'upstream',
+          status: result.status ?? null,
+          provider: result.provider?.provider || '',
+          providerId: result.provider?.providerId || '',
+          model: result.provider?.model || '',
+          reason: result.reason || '',
+          latencyMs,
+          tried: Array.isArray(result.tries) ? result.tries : [],
+          network: outboundStatus(),
+        });
+        return;
+      }
+
+      send(res, 200, {
+        ok: true,
+        at,
+        provider: result.provider?.provider || '',
+        providerId: result.provider?.providerId || '',
+        model: result.provider?.model || '',
+        latencyMs,
+        answer: String(result.message?.content ?? '').trim().slice(0, 200),
+        tried: Array.isArray(result.tries) ? result.tries : [],
+        network: outboundStatus(),
       });
       return;
     }
@@ -812,7 +913,7 @@ const server = createServer(async (req, res) => {
 
       let upstream;
       try {
-        upstream = await fetch(`${effective.base}/chat/completions`, {
+        upstream = await fetchOutbound(`${effective.base}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -838,7 +939,10 @@ const server = createServer(async (req, res) => {
         });
       } catch (error) {
         const aborted = error?.name === 'TimeoutError' || error?.name === 'AbortError';
-        send(res, aborted ? 504 : 502, { error: aborted ? 'timeout' : 'network' });
+        send(res, aborted ? 504 : 502, {
+          error: aborted ? 'timeout' : 'network',
+          ...(aborted ? {} : { reason: describeNetworkError(error) }),
+        });
         return;
       }
 

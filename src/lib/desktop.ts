@@ -161,6 +161,25 @@ export interface ElevenLabsTestResult {
   summary: string;
 }
 
+export interface ModelTestCheck {
+  id: string;
+  label: string;
+  status: DiagnoseCheck['status'];
+  detail: string;
+  hint?: string;
+}
+
+export interface ModelTestResult {
+  ok: boolean;
+  at: number;
+  provider: string;
+  model: string;
+  latencyMs: number;
+  answer: string;
+  checks: ModelTestCheck[];
+  summary: string;
+}
+
 export interface LlmUsageDay {
   date: string;
   prompt: number;
@@ -394,6 +413,7 @@ export interface DesktopBridge {
   openLogFolder?: () => Promise<{ ok: boolean; error?: string }>;
   diagnose?: () => Promise<DiagnoseReport>;
   testElevenLabs?: () => Promise<ElevenLabsTestResult>;
+  testModel?: () => Promise<ModelTestResult>;
   updateState?: () => Promise<UpdateState>;
   checkForUpdates?: () => Promise<UpdateState>;
   installUpdate?: () => Promise<{ ok: boolean; error?: string }>;

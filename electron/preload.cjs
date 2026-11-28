@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('jarvisDesktop', {
   openLogFolder: () => ipcRenderer.invoke('jarvis:openLogFolder'),
   diagnose: () => ipcRenderer.invoke('jarvis:diagnose'),
   testElevenLabs: () => ipcRenderer.invoke('jarvis:elevenlabsTest'),
+  testModel: () => ipcRenderer.invoke('jarvis:modelTest'),
   updateState: () => ipcRenderer.invoke('jarvis:updateState'),
   checkForUpdates: () => ipcRenderer.invoke('jarvis:updateCheck'),
   installUpdate: () => ipcRenderer.invoke('jarvis:updateInstall'),

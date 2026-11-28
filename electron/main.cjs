@@ -620,7 +620,7 @@ function appLoadFallbackUrl() {
   <p class="kicker">Lokale Oberfläche</p>
   <h1>Oberfläche nicht geladen</h1>
   <p>Chromium konnte die lokale Seite von J.A.R.V.I.S. nicht öffnen. Häufig meldet Windows oder ein Proxy gerade keinen Netzwerkzugang — die Oberfläche selbst läuft auf diesem Rechner.</p>
-  <p>Die Systemprüfung im Hauptprozess kann trotzdem fehlerfrei sein; sie fragt die Anbieter direkt ab.</p>
+  <p>Die Systemprüfung im Hauptprozess kann trotzdem fehlerfrei sein; sie prüft die Konfiguration. Den echten Modellaufruf prüft der Live-Test im Fehlerprogramm.</p>
   <a href="${escapeHtml(appUrl)}">Erneut verbinden</a>
   <p class="hint">Bleibt es dabei: Jarvis beenden und neu starten. Details stehen im Fehlerprogramm unter „Seite nicht geladen“.</p>
 </main></body></html>`;
@@ -745,6 +745,268 @@ function httpGetJson(url, timeout = 1200) {
       resolve(null);
     });
   });
+}
+
+/** POST an den lokalen Proxy; Fehler und Zeitüberschreitungen ergeben null. */
+function httpPostJson(url, payload, timeout = 120_000) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify(payload ?? {});
+    const request = http.request(
+      url,
+      {
+        method: 'POST',
+        timeout,
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+        },
+      },
+      (response) => {
+        let raw = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => {
+          if (raw.length < 100_000) raw += chunk;
+        });
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(raw));
+          } catch {
+            resolve(null);
+          }
+        });
+      },
+    );
+    request.on('error', () => resolve(null));
+    request.on('timeout', () => {
+      request.destroy();
+      resolve(null);
+    });
+    request.end(body);
+  });
+}
+
+function formatLatency(ms) {
+  const value = Math.max(0, Number(ms) || 0);
+  return value >= 1000
+    ? `${(value / 1000).toFixed(1).replace('.', ',')} s`
+    : `${Math.round(value)} ms`;
+}
+
+function modelErrorText(error, status) {
+  switch (String(error || '')) {
+    case 'auth':
+      return 'API-Key wurde abgelehnt';
+    case 'quota':
+      return 'Kontingent erschöpft';
+    case 'timeout':
+      return 'Zeitüberschreitung beim Anbieter';
+    case 'network':
+      return 'Anbieter über das Netzwerk nicht erreichbar';
+    case 'no_key':
+      return 'Kein API-Key und kein lokales Modell';
+    case 'tools':
+      return 'Anbieter unterstützt die Werkzeuge nicht';
+    case 'server_error':
+      return 'Der lokale Dienst hat einen Fehler gemeldet';
+    default:
+      return `Anbieterfehler${Number(status) ? ` (${status})` : ''}`;
+  }
+}
+
+function networkCheck(network) {
+  if (!network || !network.mode) return null;
+  const source = network.source ? ` (${network.source})` : '';
+  switch (network.mode) {
+    case 'env':
+    case 'system':
+      return {
+        id: 'network',
+        label: 'Netzwerkweg',
+        status: 'ok',
+        detail: network.proxy ? `Proxy ${network.proxy}${source}` : `Proxy konfiguriert${source}`,
+      };
+    case 'pac':
+      return {
+        id: 'network',
+        label: 'Netzwerkweg',
+        status: 'warn',
+        detail: 'Windows-PAC erkannt, wird nicht ausgewertet.',
+        hint: 'HTTPS_PROXY in der .env setzen.',
+      };
+    case 'invalid':
+      return {
+        id: 'network',
+        label: 'Netzwerkweg',
+        status: 'warn',
+        detail: 'Proxy-Einstellung ist ungültig.',
+        hint: 'HTTPS_PROXY in der .env prüfen oder entfernen.',
+      };
+    case 'unsupported':
+      return {
+        id: 'network',
+        label: 'Netzwerkweg',
+        status: 'warn',
+        detail: 'Systemproxy per SOCKS wird nicht unterstützt.',
+        hint: 'HTTPS_PROXY als HTTP-Proxy in der .env setzen.',
+      };
+    default:
+      return { id: 'network', label: 'Netzwerkweg', status: 'ok', detail: 'Direktverbindung' };
+  }
+}
+
+function modelErrorHint(error) {
+  switch (String(error || '')) {
+    case 'auth':
+      return 'Key in den Einstellungen unter Zugangsdaten prüfen.';
+    case 'quota':
+      return 'Guthaben und Kontingent prüfen; lokal mit Ollama ausweichen.';
+    case 'timeout':
+      return 'Test wiederholen; bleibt es dabei, Anbieterstatus prüfen.';
+    case 'network':
+      return 'Internetverbindung, Firewall oder Proxy prüfen; der Live-Test nennt die Ursache.';
+    case 'no_key':
+      return 'Key hinterlegen oder ein lokales Modell über Ollama starten.';
+    case 'server_error':
+      return 'Details im Fehlerprogramm unter „Protokoll“ prüfen.';
+    default:
+      return 'Modellname und Anbieterstatus prüfen; Details im Fehlerprotokoll.';
+  }
+}
+
+/** Ergänzt die allgemeine Netzwerk-Hilfe um die konkret erkannte Ursache. */
+function networkHint(error, reason) {
+  const text = String(reason || '');
+  if (/TLS-Zertifikat|TLS-Verbindung/i.test(text)) {
+    return 'TLS-Prüfung durch Firewall oder Proxy: Firmen-CA als NODE_EXTRA_CA_CERTS hinterlegen oder den Proxy korrekt setzen.';
+  }
+  if (/DNS/i.test(text)) {
+    return 'DNS-Auflösung prüfen; bei Proxy oder VPN HTTPS_PROXY in der .env setzen.';
+  }
+  if (/Proxy/i.test(text)) {
+    return 'Proxy-Adresse und Anmeldung prüfen; HTTPS_PROXY in der .env setzen.';
+  }
+  return modelErrorHint(error);
+}
+
+/** Live-Test für das Fehlerprogramm: ein echter, minimaler Modellaufruf. */
+async function runModelTest() {
+  const at = Date.now();
+  const failResult = (detail, hint) => ({
+    ok: false,
+    at,
+    provider: '',
+    model: '',
+    latencyMs: 0,
+    answer: '',
+    checks: [{ id: 'service', label: 'Lokaler Dienst', status: 'fail', detail, hint }],
+    summary: `Modelltest nicht möglich: ${detail}`,
+  });
+
+  if (!appUrl) return failResult('Kein lokaler Server gestartet.', 'Jarvis neu starten.');
+
+  const data = await httpPostJson(`${appUrl.replace(/\/?$/, '/')}api/model-test`, {}, 120_000);
+  if (!data || typeof data !== 'object') {
+    return failResult('Der lokale Dienst hat nicht geantwortet.', 'Jarvis neu starten und den Test wiederholen.');
+  }
+
+  const latencyMs = Math.max(0, Number(data.latencyMs) || 0);
+  const provider = typeof data.provider === 'string' ? data.provider : '';
+  const model = typeof data.model === 'string' ? data.model : '';
+  const answer = typeof data.answer === 'string' ? data.answer.slice(0, 200) : '';
+  const tried = Array.isArray(data.tried)
+    ? data.tried.filter((entry) => typeof entry === 'string').slice(0, 6)
+    : [];
+  const reason = typeof data.reason === 'string' ? data.reason.trim().slice(0, 200) : '';
+  const network = data.network && typeof data.network === 'object'
+    ? {
+        mode: typeof data.network.mode === 'string' ? data.network.mode : '',
+        proxy: typeof data.network.proxy === 'string' ? data.network.proxy : '',
+        source: typeof data.network.source === 'string' ? data.network.source : '',
+      }
+    : null;
+  const netCheck = networkCheck(network);
+  const base = { at: Number(data.at) || at, provider, model, latencyMs, answer };
+
+  if (data.error === 'no_key') {
+    return {
+      ...base,
+      ok: false,
+      checks: [
+        {
+          id: 'key',
+          label: 'Zugang',
+          status: 'fail',
+          detail: 'Kein API-Key und kein erreichbares lokales Modell.',
+          hint: 'Key in den Einstellungen hinterlegen oder Ollama starten.',
+        },
+      ],
+      summary: 'Nicht bereit: kein Modellzugang',
+    };
+  }
+
+  if (!data.ok) {
+    const detail = modelErrorText(data.error, data.status);
+    return {
+      ...base,
+      ok: false,
+      checks: [
+        {
+          id: 'request',
+          label: 'Modellaufruf',
+          status: 'fail',
+          detail,
+          hint: [networkHint(data.error, reason), reason ? `Ursache: ${reason}.` : '']
+            .filter(Boolean)
+            .join(' '),
+        },
+        ...(netCheck ? [netCheck] : []),
+        ...(tried.length > 1
+          ? [
+              {
+                id: 'fallback',
+                label: 'Ausweichkette',
+                status: 'warn',
+                detail: `Versucht: ${tried.join(' → ')}`,
+                hint: 'Der zuletzt versuchte Anbieter ist gescheitert.',
+              },
+            ]
+          : []),
+      ],
+      summary: `Modellaufruf fehlgeschlagen: ${detail}`,
+    };
+  }
+
+  return {
+    ...base,
+    ok: true,
+    checks: [
+      {
+        id: 'provider',
+        label: 'Anbieter',
+        status: 'ok',
+        detail: `${provider || 'Anbieter'} · ${model || 'Modell unbekannt'}`,
+        ...(tried.length > 1 ? { hint: `Ausweichkette: ${tried.join(' → ')}` } : {}),
+      },
+      {
+        id: 'request',
+        label: 'Modellaufruf',
+        status: answer ? 'ok' : 'warn',
+        detail: answer ? `Antwort erhalten: „${answer}“` : 'Antwort kam ohne Text zurück.',
+        ...(answer ? {} : { hint: 'Der Anbieter hat geantwortet, aber keinen Inhalt geliefert.' }),
+      },
+      ...(netCheck ? [netCheck] : []),
+      {
+        id: 'latency',
+        label: 'Antwortzeit',
+        status: latencyMs > 10_000 ? 'warn' : 'ok',
+        detail: formatLatency(latencyMs),
+        ...(latencyMs > 10_000
+          ? { hint: 'Der Anbieter antwortet langsam; ein lokales Modell kann schneller sein.' }
+          : {}),
+      },
+    ],
+    summary: `Modell erreichbar: ${provider || 'Anbieter'} (${model || 'Modell'})`,
+  };
 }
 
 /** Liest nur die Namen der gesetzten Variablen — niemals deren Werte. */
@@ -1145,6 +1407,7 @@ ipcMain.handle('jarvis:errorLog', () => diagnostics.report());
 ipcMain.handle('jarvis:openLogFolder', () => diagnostics.openFolder());
 ipcMain.handle('jarvis:diagnose', () => collectDiagnostics());
 ipcMain.handle('jarvis:elevenlabsTest', () => elevenlabs.test());
+ipcMain.handle('jarvis:modelTest', () => runModelTest());
 ipcMain.handle('jarvis:updateState', () => updater.getState());
 ipcMain.handle('jarvis:updateCheck', () => updater.check({ manual: true }));
 ipcMain.handle('jarvis:updateInstall', () => updater.install());

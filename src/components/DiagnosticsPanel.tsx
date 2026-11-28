@@ -5,6 +5,7 @@ import {
   type DiagnoseCheck,
   type DiagnoseReport,
   type ElevenLabsTestResult,
+  type ModelTestResult,
 } from '../lib/desktop';
 import { copyText, formatReport, localErrors, reportClient, type ReportSheet } from '../lib/diagnostics';
 
@@ -73,6 +74,8 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
   const [note, setNote] = useState('');
   const [voiceTest, setVoiceTest] = useState<ElevenLabsTestResult | null>(null);
   const [testingVoice, setTestingVoice] = useState(false);
+  const [modelTest, setModelTest] = useState<ModelTestResult | null>(null);
+  const [testingModel, setTestingModel] = useState(false);
 
   const run = useCallback(async () => {
     setBusy(true);
@@ -132,6 +135,7 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
     errors: report?.errors?.length ? report.errors : localErrors(),
     logFile: report?.logFile,
     voiceTest: desktop?.testElevenLabs ? voiceTest : undefined,
+    modelTest: desktop?.testModel ? modelTest : undefined,
   };
 
   const testVoice = async () => {
@@ -149,6 +153,24 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
       );
     } finally {
       setTestingVoice(false);
+    }
+  };
+
+  const testModel = async () => {
+    if (!desktop?.testModel) return;
+    setTestingModel(true);
+    setNote('');
+    try {
+      const result = await desktop.testModel();
+      setModelTest(result);
+      if (!result.ok) setNote('Modelltest nicht bestanden — Hinweise unter den Prüfpunkten.');
+    } catch (error) {
+      setModelTest(null);
+      setNote(
+        `Modelltest gescheitert: ${error instanceof Error ? error.message : 'unbekannter Fehler'} (Details im Protokoll).`,
+      );
+    } finally {
+      setTestingModel(false);
     }
   };
 
@@ -178,6 +200,11 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
     ? Math.min(100, Math.round((llm.today.tokens / Math.max(1, llm.warnTokens)) * 100))
     : 0;
   const llmDays = llm ? [...llm.days].reverse() : [];
+  const modelTestTarget = modelTest
+    ? [modelTest.provider || (modelTest.model ? 'Anbieter unbekannt' : ''), modelTest.model]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
 
   return (
     <div className={`diagnostics ${open ? 'is-open' : ''}`} aria-hidden={!open}>
@@ -385,6 +412,60 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
           </section>
         ) : null}
 
+        {desktop?.testModel ? (
+          <section className="diag-section">
+            <h3>Sprachmodell · Live-Test</h3>
+            <p className="field-hint">
+              Sendet einen minimalen Testprompt an den aktiven Anbieter — ohne Werkzeuge und ohne Websuche. Der
+              Aufruf verbraucht wenige Tokens und läuft ausschließlich auf Knopfdruck.
+            </p>
+            <div className="diag-actions">
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => void testModel()}
+                disabled={testingModel}
+              >
+                {testingModel ? 'Prüfe Modell …' : 'Modell jetzt prüfen'}
+              </button>
+            </div>
+
+            {modelTest ? (
+              <>
+                <div
+                  className={`diag-badge tone-${
+                    modelTest.ok
+                      ? 'ok'
+                      : modelTest.checks.some((check) => check.status === 'fail')
+                        ? 'fail'
+                        : 'warn'
+                  }`}
+                >
+                  <strong>{modelTest.summary}</strong>
+                  <span>
+                    {modelTestTarget
+                      ? `${modelTest.ok ? '' : 'Zuletzt versucht: '}${modelTestTarget} · `
+                      : ''}
+                    {new Date(modelTest.at).toLocaleTimeString('de-DE', { hour12: false })}
+                  </span>
+                </div>
+                <ul className="diag-list">
+                  {modelTest.checks.map((check) => (
+                    <li key={check.id} className={`diag-check is-${check.status}`}>
+                      <span className="diag-status">{STATUS_TEXT[check.status]}</span>
+                      <div className="diag-body">
+                        <strong>{check.label}</strong>
+                        <span>{check.detail}</span>
+                        {check.hint ? <em>{check.hint}</em> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </section>
+        ) : null}
+
         <section className="diag-section">
           <h3>Aktivität</h3>
           {activity.length === 0 ? (
@@ -449,8 +530,8 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
         {note ? <p className="crash-note">{note}</p> : null}
 
         <p className="drawer-foot">
-          Alles bleibt lokal. Der Bericht enthält Version, Systemprüfung, Ergebnis des ElevenLabs-Live-Tests und
-          Fehlermeldungen — keine API-Keys, keine Gesprächsinhalte.
+          Alles bleibt lokal. Der Bericht enthält Version, Systemprüfung, Ergebnisse der Live-Tests für Stimme und
+          Sprachmodell sowie Fehlermeldungen — keine API-Keys, keine Gesprächsinhalte.
         </p>
       </div>
     </div>

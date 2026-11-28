@@ -39,7 +39,7 @@ export function describeBrainError(error: unknown): string {
     return 'Das Kontingent des Anbieters ist erschöpft, und kein Ausweichanbieter hat geantwortet.';
   }
   if (code === 'network') {
-    return 'Ich erreiche den KI-Anbieter nicht. Prüfe die Internetverbindung; der lokale Dienst selbst läuft.';
+    return 'Ich erreiche den KI-Anbieter nicht. Prüfe Internetverbindung, Firewall oder Proxy; der lokale Dienst selbst läuft.';
   }
   if (code === 'brain_network') {
     return 'Ich erreiche den lokalen Dienst nicht. Prüfe, ob Jarvis noch läuft, und starte die App bei Bedarf neu.';
