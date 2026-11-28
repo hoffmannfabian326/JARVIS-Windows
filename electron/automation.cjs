@@ -25,6 +25,9 @@ const MAX_ACTIONS = 12;
 const MAX_CONDITIONS = 8;
 const MAX_DEPTH = 2;
 const TICK_MIN_MS = 3000;
+/** Ein hängender Prozessscan oder Prüfzyklus darf die Automation nicht sperren. */
+const PROCESS_SCAN_TIMEOUT_MS = 5000;
+const TICK_TIMEOUT_MS = 45_000;
 
 const MODES = new Set(['neutral', 'gaming', 'productivity', 'relax', 'standby']);
 const METRICS = new Set(['cpu', 'gpu', 'ram', 'temperature']);
@@ -63,6 +66,8 @@ let file = '';
 let data = null;
 let timer = null;
 let ticking = false;
+let processScanPending = false;
+let tickGeneration = 0;
 let started = false;
 let lastProcessScan = 0;
 let lastMetricsAt = 0;
@@ -95,6 +100,18 @@ const refs = {
 };
 
 /* ------------------------------------------------------------------ Helfer */
+
+/** Wettlauf gegen die Uhr; nach Ablauf zählt der Ersatzwert. */
+function withTimeout(promise, ms, fallback) {
+  let timeoutTimer = null;
+  const timeout = new Promise((resolve) => {
+    timeoutTimer = setTimeout(() => resolve(fallback), ms);
+    timeoutTimer.unref?.();
+  });
+  return Promise.race([Promise.resolve(promise).catch(() => fallback), timeout]).finally(() => {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+  });
+}
 
 function clampNumber(value, min, max, fallback) {
   const number = Number(value);
@@ -519,15 +536,26 @@ async function foregroundWindow() {
 
 async function scanProcesses(now) {
   if (now - lastProcessScan < 12_000 && processCache.length) return processCache;
+  // Eine noch laufende Abfrage wird nicht verdoppelt; bis zum Zeitlimit bleibt
+  // der letzte Stand gültig.
+  if (processScanPending) return processCache;
   lastProcessScan = now;
+  processScanPending = true;
   try {
-    const result = await si.processes();
-    const names = (result?.list ?? [])
+    const result = await withTimeout(
+      Promise.resolve().then(() => si.processes()),
+      PROCESS_SCAN_TIMEOUT_MS,
+      null,
+    );
+    if (!result) return processCache;
+    const names = (result.list ?? [])
       .map((entry) => normalizeProcess(entry.name))
       .filter((name) => name && !terminalProcess(name));
     processCache = [...new Set(names)].slice(0, 260);
   } catch {
     // Prozessliste bleibt beim letzten Stand.
+  } finally {
+    processScanPending = false;
   }
   return processCache;
 }
@@ -991,6 +1019,21 @@ async function processTriggers(context, events) {
 async function tick() {
   if (!data || ticking) return;
   ticking = true;
+  const generation = (tickGeneration += 1);
+  // Meldet sich der hängende Zyklus später zurück, erkennt er an der Generation,
+  // dass der Watchdog bereits übernommen hat, und schreibt nichts mehr.
+  const stale = () => generation !== tickGeneration;
+  // Der Watchdog deckt nur die Messphase ab. Ein offener Bestätigungsdialog
+  // oder eine lange, aber laufende Aktionskette ist kein Hänger.
+  const watchdog = setTimeout(() => {
+    if (stale() || !ticking) return;
+    tickGeneration += 1;
+    ticking = false;
+    tickError = 'Messphase hat das Zeitlimit überschritten; der nächste Zyklus übernimmt.';
+    refs.log('warning', 'Automation', tickError);
+    broadcast();
+  }, TICK_TIMEOUT_MS);
+  watchdog.unref?.();
   try {
     // Abgelaufene Modus-Übersteuerung vor der Kontextabfrage aufräumen, damit
     // die Automatik im selben Zyklus wieder greifen kann.
@@ -998,6 +1041,8 @@ async function tick() {
       override = null;
     }
     const context = await sampleContext();
+    clearTimeout(watchdog);
+    if (stale()) return;
     const events = { started: [], stopped: [], modeChanged: false, startup: false };
     const previous = previousMode;
     if (context.mode !== previousMode) {
@@ -1028,13 +1073,16 @@ async function tick() {
     if (!startupHandled) startupHandled = true;
 
     await processTriggers(context, events);
+    if (stale()) return;
     tickError = '';
     broadcast();
   } catch (error) {
     tickError = text(error?.message || error, 200);
     refs.log('warning', 'Automation', `Prüfzyklus fehlgeschlagen: ${tickError}`);
   } finally {
-    ticking = false;
+    clearTimeout(watchdog);
+    // Nur freigeben, wenn kein neuerer Zyklus übernommen hat.
+    if (!stale()) ticking = false;
   }
 }
 

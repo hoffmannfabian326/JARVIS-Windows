@@ -252,7 +252,10 @@ function classifyFailure(status, detail = '') {
   if (status === 401 || status === 403) return 'auth';
   if (status === 429) return 'quota';
   if (status === 504) return 'timeout';
-  if (status === 502) return 'network';
+  // Ein 502 kann auch eine Antwort des Anbieters sein (Gateway-Fehler, leerer
+  // oder ungültiger Body). Nur ein echter Transportfehler darf als fehlende
+  // Internetverbindung gelten.
+  if (status === 502 && String(detail).trim().toLowerCase() === 'network') return 'network';
   if (/no_key|kein key/i.test(String(detail))) return 'no_key';
   return 'upstream';
 }
@@ -487,17 +490,28 @@ async function chatCompletion(
 ) {
   const payload = requestBody(effective, messages, { withTools, maxTokens, temperature });
 
-  const response = await fetch(`${effective.base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${effective.key}`,
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(20_000),
-  });
+  let response;
+  try {
+    response = await fetch(`${effective.base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${effective.key}`,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    const aborted = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    return { ok: false, status: aborted ? 504 : 502, detail: aborted ? 'timeout' : 'network' };
+  }
 
-  const raw = await response.text();
+  let raw;
+  try {
+    raw = await response.text();
+  } catch {
+    return { ok: false, status: 502, detail: 'network' };
+  }
   if (!response.ok) {
     return { ok: false, status: response.status, detail: raw.slice(0, 500) };
   }

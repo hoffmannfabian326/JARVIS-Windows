@@ -588,6 +588,74 @@ function registerHotkeys() {
   return hotkeyState;
 }
 
+/* --------------------------------------------------- Oberfläche laden */
+
+const APP_LOAD_DELAYS = [400, 1200, 2500, 5000, 8000];
+let appLoadAttempts = 0;
+let appLoadTimer = null;
+
+function escapeHtml(value) {
+  return String(value).replace(
+    /[&<>"']/g,
+    (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character],
+  );
+}
+
+/** Eigene Hinweisseite statt Chromiums irreführender Offline-Seite. */
+function appLoadFallbackUrl() {
+  const html = `<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>J.A.R.V.I.S. — Oberfläche nicht geladen</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #05080f; color: #dbe7ff; font: 15px/1.6 system-ui, sans-serif; }
+  main { max-width: 560px; padding: 40px 32px; }
+  .kicker { margin: 0 0 10px; color: #ffb347; font-size: 11px; letter-spacing: .22em; text-transform: uppercase; }
+  h1 { margin: 0 0 16px; font-size: 26px; font-weight: 600; }
+  p { margin: 0 0 14px; color: #9fb0c9; }
+  a { display: inline-block; margin-top: 10px; padding: 10px 18px; border: 1px solid #ffb347; border-radius: 6px; color: #ffcf87; text-decoration: none; }
+  a:hover { background: rgba(255, 179, 71, .12); }
+  .hint { margin-top: 22px; font-size: 12px; color: #6f8099; }
+</style></head>
+<body><main>
+  <p class="kicker">Lokale Oberfläche</p>
+  <h1>Oberfläche nicht geladen</h1>
+  <p>Chromium konnte die lokale Seite von J.A.R.V.I.S. nicht öffnen. Häufig meldet Windows oder ein Proxy gerade keinen Netzwerkzugang — die Oberfläche selbst läuft auf diesem Rechner.</p>
+  <p>Die Systemprüfung im Hauptprozess kann trotzdem fehlerfrei sein; sie fragt die Anbieter direkt ab.</p>
+  <a href="${escapeHtml(appUrl)}">Erneut verbinden</a>
+  <p class="hint">Bleibt es dabei: Jarvis beenden und neu starten. Details stehen im Fehlerprogramm unter „Seite nicht geladen“.</p>
+</main></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function loadWindowUrl(target) {
+  if (!win || win.isDestroyed()) return;
+  void win.loadURL(target).catch(() => {
+    /* did-fail-load übernimmt Wiederholung und Hinweisseite. */
+  });
+}
+
+function showAppLoadFallback() {
+  if (!win || win.isDestroyed() || !appUrl) return;
+  appLoadAttempts = 0;
+  loadWindowUrl(appLoadFallbackUrl());
+}
+
+function retryAppLoad() {
+  if (!win || win.isDestroyed() || !appUrl || appLoadTimer) return;
+  const delay = APP_LOAD_DELAYS[appLoadAttempts];
+  if (delay == null) {
+    showAppLoadFallback();
+    return;
+  }
+  appLoadAttempts += 1;
+  appLoadTimer = setTimeout(() => {
+    appLoadTimer = null;
+    if (!win || win.isDestroyed()) return;
+    loadWindowUrl(appUrl);
+  }, delay);
+  appLoadTimer.unref?.();
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1180,
@@ -611,11 +679,28 @@ function createWindow() {
   });
 
   diagnostics.attachWindow(win);
+  // Chromium zeigt bei einem Ladefehler seine eigene Offline-Seite („Nicht mit
+  // dem Internet verbunden“), obwohl der lokale Dienst erreichbar ist. Statt-
+  // dessen wird die lokale Seite erneut versucht und notfalls eine eigene
+  // Hinweisseite angezeigt.
+  win.webContents.on('did-fail-load', (_event, code, _description, failedUrl, isMainFrame) => {
+    // -3 = ERR_ABORTED: eine neue Navigation hat die alte ersetzt.
+    if (!isMainFrame || code === -3 || !appUrl) return;
+    if (!String(failedUrl || '').startsWith(appUrl)) return;
+    retryAppLoad();
+  });
+  win.webContents.on('did-finish-load', () => {
+    if (appLoadTimer) {
+      clearTimeout(appLoadTimer);
+      appLoadTimer = null;
+    }
+    appLoadAttempts = 0;
+  });
   // Bei jedem Neuladen ist der Renderer kurz nicht empfangsbereit.
   win.webContents.on('did-start-loading', () => {
     rendererReady = false;
   });
-  win.loadURL(appUrl);
+  loadWindowUrl(appUrl);
   win.once('ready-to-show', () => {
     if (!startHidden) win.show();
   });

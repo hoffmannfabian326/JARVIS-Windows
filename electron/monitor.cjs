@@ -50,26 +50,67 @@ function pickGpu(graphics) {
 const SLOW_TTL_MS = 10_000;
 /** Telemetrie, Automation und Gaming fragen parallel — ein kurzer Cache bündelt das. */
 const SAMPLE_TTL_MS = 2500;
+/**
+ * WMI- und nvidia-smi-Abfragen können unter Windows hängen bleiben. Jede
+ * Einzelabfrage bekommt deshalb ein Zeitlimit, damit ein Messzyklus nie offen
+ * bleibt und der letzte Stand weiter angezeigt wird.
+ */
+const QUERY_TIMEOUT_MS = 4000;
+/** Notbremse für den gesamten Zyklus, falls das Sammeln selbst hängt. */
+const SAMPLE_TIMEOUT_MS = 5000;
+
+/** Wettlauf gegen die Uhr; nach Ablauf zählt der Ersatzwert. */
+function withTimeout(promise, ms, fallback) {
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+    timer.unref?.();
+  });
+  return Promise.race([Promise.resolve(promise).catch(() => fallback), timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function runQuery(query) {
+  return withTimeout(Promise.resolve().then(query), QUERY_TIMEOUT_MS, null);
+}
 
 let cachedSample = null;
 let cachedAt = 0;
 let pendingSample = null;
 let graphicsCache = null;
 let graphicsAt = 0;
+let graphicsPending = false;
 let temperatureCache = null;
 let temperatureAt = 0;
+let temperaturePending = false;
+
+/** Laufende Abfragen werden nicht verdoppelt; solange sie hängen, gilt der Cache. */
+function graphicsQuery() {
+  graphicsPending = true;
+  return runQuery(() => si.graphics()).finally(() => {
+    graphicsPending = false;
+  });
+}
+
+function temperatureQuery() {
+  temperaturePending = true;
+  return runQuery(() => si.cpuTemperature()).finally(() => {
+    temperaturePending = false;
+  });
+}
 
 async function collect() {
   const started = Date.now();
   const graphicsFresh = Boolean(graphicsCache) && started - graphicsAt < SLOW_TTL_MS;
   const temperatureFresh = Boolean(temperatureCache) && started - temperatureAt < SLOW_TTL_MS;
   const [load, temperature, mem, graphics, disks, networks] = await Promise.all([
-    si.currentLoad().catch(() => null),
-    temperatureFresh ? Promise.resolve(temperatureCache) : si.cpuTemperature().catch(() => null),
-    si.mem().catch(() => null),
-    graphicsFresh ? Promise.resolve(graphicsCache) : si.graphics().catch(() => null),
-    si.fsSize().catch(() => []),
-    si.networkStats().catch(() => []),
+    runQuery(() => si.currentLoad()),
+    temperatureFresh || temperaturePending ? Promise.resolve(temperatureCache) : temperatureQuery(),
+    runQuery(() => si.mem()),
+    graphicsFresh || graphicsPending ? Promise.resolve(graphicsCache) : graphicsQuery(),
+    withTimeout(Promise.resolve().then(() => si.fsSize()), QUERY_TIMEOUT_MS, []),
+    withTimeout(Promise.resolve().then(() => si.networkStats()), QUERY_TIMEOUT_MS, []),
   ]);
   if (!graphicsFresh && graphics) {
     graphicsCache = graphics;
@@ -137,8 +178,11 @@ async function collect() {
 async function sample() {
   if (cachedSample && Date.now() - cachedAt < SAMPLE_TTL_MS) return cachedSample;
   if (pendingSample) return pendingSample;
-  pendingSample = collect()
+  pendingSample = withTimeout(collect(), SAMPLE_TIMEOUT_MS, null)
     .then((next) => {
+      // Zeitlimit gerissen: Der letzte Messwert bleibt gültig, und der nächste
+      // Aufruf startet einen frischen Versuch statt dauerhaft zu warten.
+      if (!next) return cachedSample;
       cachedSample = next;
       cachedAt = Date.now();
       return next;

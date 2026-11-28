@@ -1400,6 +1400,108 @@ await test('Proxy meldet einen abgelehnten Key als auth statt als Netzfehler', a
   }
 });
 
+await test('Proxy meldet einen Anbieter-502 als upstream statt als Netzfehler', async () => {
+  const mock = createServer((req, res) => {
+    req.resume();
+    res.writeHead(502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'upstream gateway failure' } }));
+  });
+  await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
+  const mockPort = mock.address().port;
+
+  const dir = tempDir('jarvis-upstream-');
+  const envFile = join(dir, '.env');
+  writeFileSync(envFile, 'AI_PROVIDER=gemini\nGEMINI_API_KEY=test-key\n');
+  const port = 24100 + Math.floor(Math.random() * 200);
+
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      JARVIS_ENV_FILE: envFile,
+      JARVIS_DATA_DIR: dir,
+      AI_API_BASE: `http://127.0.0.1:${mockPort}`,
+      AI_MODEL: 'test-model',
+    },
+    stdio: 'ignore',
+  });
+
+  try {
+    let health = null;
+    for (let attempt = 0; attempt < 40 && !health; attempt += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (response.ok) health = await response.json();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(health, 'Server wurde nicht erreichbar');
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Hallo' }),
+    });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, 'upstream');
+  } finally {
+    child.kill();
+    mock.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('Proxy erkennt einen echten Verbindungsfehler weiterhin als Netzfehler', async () => {
+  const probe = createServer(() => {});
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const closedPort = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+
+  const dir = tempDir('jarvis-network-');
+  const envFile = join(dir, '.env');
+  writeFileSync(envFile, 'AI_PROVIDER=gemini\nGEMINI_API_KEY=test-key\n');
+  const port = 24300 + Math.floor(Math.random() * 200);
+
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      JARVIS_ENV_FILE: envFile,
+      JARVIS_DATA_DIR: dir,
+      AI_API_BASE: `http://127.0.0.1:${closedPort}`,
+      AI_MODEL: 'test-model',
+    },
+    stdio: 'ignore',
+  });
+
+  try {
+    let health = null;
+    for (let attempt = 0; attempt < 40 && !health; attempt += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (response.ok) health = await response.json();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(health, 'Server wurde nicht erreichbar');
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Hallo' }),
+    });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error, 'network');
+  } finally {
+    child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 await test('Zwischenablage, Gedächtnis-Extraktion und Zusammenfassung', async () => {
   const seen = [];
   const mock = createServer((req, res) => {

@@ -38,11 +38,20 @@ export function describeBrainError(error: unknown): string {
   if (code === 'quota' || code === 'brain_429') {
     return 'Das Kontingent des Anbieters ist erschöpft, und kein Ausweichanbieter hat geantwortet.';
   }
-  if (code === 'network' || code === 'brain_network' || code === 'brain_502') {
-    return 'Ich erreiche den Anbieter nicht. Prüfe die Internetverbindung.';
+  if (code === 'network') {
+    return 'Ich erreiche den KI-Anbieter nicht. Prüfe die Internetverbindung; der lokale Dienst selbst läuft.';
   }
-  if (code === 'timeout' || code === 'brain_504') {
+  if (code === 'brain_network') {
+    return 'Ich erreiche den lokalen Dienst nicht. Prüfe, ob Jarvis noch läuft, und starte die App bei Bedarf neu.';
+  }
+  if (code === 'timeout' || code === 'brain_timeout' || code === 'brain_504') {
     return 'Der Anbieter antwortet zu langsam. Versuche es gleich noch einmal.';
+  }
+  if (code === 'upstream' || code === 'brain_502') {
+    return 'Der KI-Anbieter hat die Anfrage nicht beantwortet. Prüfe Modell und Zugangsdaten in den Einstellungen; versuche es sonst gleich noch einmal.';
+  }
+  if (code === 'server_error' || code === 'brain_500') {
+    return 'Der lokale Dienst hat einen Fehler gemeldet. Details stehen im Fehlerprogramm unter „Protokoll“.';
   }
   if (code === 'no_key') {
     return 'Für freie Fragen fehlt ein API-Key. Hinterlege ihn in den Zugangsdaten.';
@@ -269,7 +278,13 @@ export async function askBrain(
         ),
         signal,
       });
-    } catch {
+    } catch (error) {
+      const name = (error as { name?: string } | null)?.name;
+      // Ein Zeitlimit oder Abbruch ist kein Verbindungsfehler: Sonst rät
+      // Jarvis fälschlich, die Internetverbindung zu prüfen.
+      if (signal.aborted || name === 'TimeoutError' || name === 'AbortError') {
+        throw new Error('brain_timeout');
+      }
       throw new Error('brain_network');
     }
 
