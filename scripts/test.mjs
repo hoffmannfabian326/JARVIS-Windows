@@ -17,6 +17,7 @@ import {
 import * as llmUsage from '../usage.mjs';
 
 const require = createRequire(import.meta.url);
+const { createServerWatchdog } = require('../electron/server-watchdog.cjs');
 // fileURLToPath statt .pathname: sonst wird der Pfad unter Windows zu D:\D:\...
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -1590,6 +1591,68 @@ await test('Windows-Proxy-Einstellungen werden ohne Zugangsdaten gelesen', async
   );
   assert.equal(disabled.proxy, '');
   assert.equal(disabled.unsupported, false);
+});
+
+await test('Server-Watchdog startet nach Absturz mit Backoff neu und behält stderr', async () => {
+  const dir = tempDir('jarvis-watchdog-');
+  const script = join(dir, 'fake-server.mjs');
+  writeFileSync(
+    script,
+    [
+      "console.error('erste stderr-Zeile');",
+      'setTimeout(() => process.exit(3), 120);',
+      '',
+    ].join('\n'),
+  );
+
+  const crashes = [];
+  let readyCount = 0;
+  const watchdog = createServerWatchdog({
+    serverPath: script,
+    ports: [0],
+    env: {},
+    checkHealth: async () => true,
+    restartDelays: [20, 40],
+    stableMs: 1000,
+    onReady: () => {
+      readyCount += 1;
+    },
+    onCrash: (status) => crashes.push(status),
+  });
+
+  try {
+    const first = await watchdog.start();
+    assert.ok(first, 'Watchdog startet nicht');
+    assert.equal(first.port, 0);
+
+    for (let attempt = 0; attempt < 40 && crashes.length < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    assert.ok(readyCount >= 2, 'nach dem Absturz muss neu gestartet werden');
+    assert.ok(crashes.length >= 2, 'mindestens zwei Abstürze erwartet');
+    assert.equal(crashes[0].lastExit.code, 3);
+    assert.ok(
+      crashes[0].nextRestartAt - crashes[0].lastExit.at >= 15,
+      'erster Neustart muss den ersten Backoff verwenden',
+    );
+    assert.ok(
+      crashes[1].nextRestartAt - crashes[1].lastExit.at >= 30,
+      'zweiter Neustart muss den größeren Backoff verwenden',
+    );
+    assert.ok(
+      crashes.some((entry) => entry.stderr.some((line) => line.includes('erste stderr-Zeile'))),
+      'stderr muss im Ringpuffer ankommen',
+    );
+    assert.ok(watchdog.status().stderr.length <= 40);
+  } finally {
+    watchdog.stop();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const before = crashes.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(crashes.length, before, 'nach stop darf kein weiterer Neustart laufen');
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 await test('Sprachmodell-Live-Test prüft einen echten Modellaufruf', async () => {

@@ -6,6 +6,7 @@ import {
   type DiagnoseReport,
   type ElevenLabsTestResult,
   type ModelTestResult,
+  type ServerProcessInfo,
 } from '../lib/desktop';
 import { copyText, formatReport, localErrors, reportClient, type ReportSheet } from '../lib/diagnostics';
 
@@ -23,6 +24,15 @@ const STATUS_TEXT: Record<DiagnoseCheck['status'], string> = {
 };
 
 const numberFormat = new Intl.NumberFormat('de-DE');
+
+const SERVER_STATE_TEXT: Record<ServerProcessInfo['state'], string> = {
+  dev: 'Entwicklungsmodus',
+  starting: 'startet',
+  running: 'läuft',
+  restarting: 'Neustart geplant',
+  failed: 'fehlgeschlagen',
+  stopped: 'beendet',
+};
 
 /** Notprüfungen, wenn Jarvis im normalen Browser läuft. */
 function browserChecks(): DiagnoseCheck[] {
@@ -134,6 +144,7 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
     checks,
     errors: report?.errors?.length ? report.errors : localErrors(),
     logFile: report?.logFile,
+    serverProcess: report?.serverProcess,
     voiceTest: desktop?.testElevenLabs ? voiceTest : undefined,
     modelTest: desktop?.testModel ? modelTest : undefined,
   };
@@ -205,6 +216,10 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
         .filter(Boolean)
         .join(' · ')
     : '';
+  const serverProcess = report?.serverProcess;
+  const serverRestartIn = serverProcess?.nextRestartAt
+    ? Math.max(0, Math.ceil((serverProcess.nextRestartAt - Date.now()) / 1000))
+    : 0;
 
   return (
     <div className={`diagnostics ${open ? 'is-open' : ''}`} aria-hidden={!open}>
@@ -248,6 +263,44 @@ export default function DiagnosticsPanel({ open, onClose, onUndo, canUndo }: Pro
             {checks.length === 0 ? <li className="diag-empty">Noch keine Prüfung gelaufen.</li> : null}
           </ul>
         </section>
+
+        {serverProcess ? (
+          <section className="diag-section">
+            <h3>Lokaler Server · Prozess</h3>
+            <div className="diag-usage is-four">
+              <div className={serverProcess.state === 'running' ? '' : 'is-warn'}>
+                <strong>{SERVER_STATE_TEXT[serverProcess.state] || serverProcess.state}</strong>
+                <span>Zustand</span>
+              </div>
+              <div>
+                <strong>{serverProcess.pid ?? '—'}</strong>
+                <span>PID</span>
+              </div>
+              <div>
+                <strong>{serverProcess.port ?? '—'}</strong>
+                <span>Port</span>
+              </div>
+              <div className={serverProcess.restarts ? 'is-warn' : ''}>
+                <strong>{serverProcess.restarts}</strong>
+                <span>Neustarts</span>
+              </div>
+            </div>
+            <p className="field-hint">
+              {serverProcess.lastExit
+                ? `Zuletzt beendet: ${new Date(serverProcess.lastExit.at).toLocaleTimeString('de-DE', { hour12: false })} · Code ${serverProcess.lastExit.code ?? '—'}${serverProcess.lastExit.signal ? ` · ${serverProcess.lastExit.signal}` : ''} · Laufzeit ${Math.max(0, Math.round(serverProcess.lastExit.uptimeMs / 1000))} s`
+                : 'Seit dem Start kein Absturz.'}
+              {serverRestartIn ? ` · Neustart in ${serverRestartIn} s` : ''}
+            </p>
+            <p className="field-hint">
+              Bei einem Absturz startet der Prozess automatisch mit Backoff neu. Letzte stderr-Zeilen:
+            </p>
+            <pre className="diag-stderr">
+              {serverProcess.stderr.length
+                ? serverProcess.stderr.join('\n')
+                : 'Keine stderr-Ausgabe.'}
+            </pre>
+          </section>
+        ) : null}
 
         {usage ? (
           <section className="diag-section">

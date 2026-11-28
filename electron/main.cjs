@@ -3,7 +3,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
-const { spawn, execFile } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const {
   app,
   BrowserWindow,
@@ -47,6 +47,7 @@ const { SherpaStt, MODEL_NAME: STT_MODEL } = require('./stt/sherpa.cjs');
 const updater = require('./updater.cjs');
 const automation = require('./automation.cjs');
 const gaming = require('./gaming.cjs');
+const { createServerWatchdog } = require('./server-watchdog.cjs');
 
 app.setName('JARVIS');
 
@@ -79,7 +80,7 @@ let win = null;
 let companionWin = null;
 let rendererReady = false;
 let tray = null;
-let serverProcess = null;
+let serverWatchdog = null;
 let wakeWindow = null;
 let wakeEngine = null;
 let wakeCaptureError = '';
@@ -145,33 +146,6 @@ async function getSystemVolume() {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
 }
 
-function waitForHealth(port, attempts = 60) {
-  return new Promise((resolve) => {
-    let tries = 0;
-    const probe = () => {
-      tries += 1;
-      const request = http.get(
-        { host: '127.0.0.1', port, path: '/api/health', timeout: 400 },
-        (response) => {
-          response.resume();
-          if (response.statusCode === 200) resolve(true);
-          else retry();
-        },
-      );
-      request.on('error', retry);
-      request.on('timeout', () => {
-        request.destroy();
-        retry();
-      });
-    };
-    const retry = () => {
-      if (tries >= attempts) resolve(false);
-      else setTimeout(probe, 200);
-    };
-    probe();
-  });
-}
-
 function ensureUserEnv() {
   const file = path.join(app.getPath('userData'), '.env');
   if (fs.existsSync(file)) return file;
@@ -191,26 +165,57 @@ function ensureUserEnv() {
 async function startServer() {
   const envFile = ensureUserEnv();
   elevenlabs.configure({ envFile });
-  for (const port of DESKTOP_PORTS) {
-    const child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
+
+  if (!serverWatchdog) {
+    serverWatchdog = createServerWatchdog({
+      serverPath: path.join(ROOT, 'server.mjs'),
+      cwd: ROOT,
+      ports: DESKTOP_PORTS,
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: '1',
-        PORT: String(port),
         SERVE_DIST: '1',
         JARVIS_ENV_FILE: envFile,
         JARVIS_DATA_DIR: app.getPath('userData'),
       },
-      stdio: 'ignore',
-      windowsHide: true,
+      onReady: (info) => {
+        if (!info?.url) return;
+        const previous = appUrl;
+        appUrl = info.url;
+        // Nach einem Neustart auf einem anderen Port muss das Fenster neu laden.
+        if (previous && previous !== appUrl) {
+          loadWindowUrl(appUrl);
+          if (companionWin && !companionWin.isDestroyed()) {
+            void companionWin.loadURL(
+              `${appUrl}${appUrl.includes('?') ? '&' : '?'}companion=1`,
+            );
+          }
+        }
+      },
+      onCrash: (info) => {
+        const exit = info.lastExit;
+        const retryIn = info.nextRestartAt
+          ? Math.max(0, info.nextRestartAt - Date.now())
+          : 0;
+        const ended = exit && (exit.code !== null || exit.signal)
+          ? `server.mjs beendet (Code ${exit.code ?? '—'}${exit.signal ? `, ${exit.signal}` : ''})`
+          : 'Neustart von server.mjs fehlgeschlagen';
+        diagnostics.record({
+          level: 'warning',
+          source: 'Lokaler Server',
+          message: `${ended}; Neustart in ${retryIn} ms.`,
+          context: {
+            port: info.port,
+            uptimeMs: exit?.uptimeMs,
+            stderr: info.stderr.slice(-8),
+          },
+        });
+      },
     });
-    if (await waitForHealth(port)) {
-      serverProcess = child;
-      return `http://127.0.0.1:${port}/`;
-    }
-    child.kill();
   }
-  return '';
+
+  const info = await serverWatchdog.start();
+  return info?.url || '';
 }
 
 /* ---------------------------------------------------------------- Autostart */
@@ -1076,6 +1081,20 @@ function noteCloudFailure(error) {
 async function collectDiagnostics() {
   const checks = [];
   const envFile = path.join(app.getPath('userData'), '.env');
+  const serverProcess = serverWatchdog?.status() ?? {
+    managed: false,
+    state: 'dev',
+    pid: null,
+    port: null,
+    url: appUrl,
+    restarts: 0,
+    restartAttempt: 0,
+    nextRestartAt: null,
+    lastExit: null,
+    startedAt: 0,
+    stderr: [],
+    lastError: '',
+  };
   const names = envNames(envFile).filter((name) => /_API_KEY$/.test(name));
   const health = appUrl ? await httpGetJson(`${appUrl.replace(/\/?$/, '/')}api/health`) : null;
   const rawUsage = appUrl
@@ -1089,6 +1108,48 @@ async function collectDiagnostics() {
     status: health ? 'ok' : 'fail',
     detail: health ? `erreichbar über ${appUrl}` : 'nicht erreichbar',
     hint: health ? undefined : 'Meist belegt eine zweite Instanz den Port. Jarvis beenden und neu starten.',
+  });
+
+  const serverStateText = {
+    dev: 'Entwicklungsmodus',
+    starting: 'startet',
+    running: 'läuft',
+    restarting: 'Neustart geplant',
+    failed: 'fehlgeschlagen',
+    stopped: 'beendet',
+  };
+  const serverExit = serverProcess.lastExit;
+  const serverExitText = serverExit
+    ? `Zuletzt beendet: ${new Date(serverExit.at).toLocaleTimeString('de-DE', { hour12: false })} (Code ${serverExit.code ?? '—'}${serverExit.signal ? `, ${serverExit.signal}` : ''}), Laufzeit ${Math.max(0, Math.round(serverExit.uptimeMs / 1000))} s.`
+    : '';
+  const restartIn = serverProcess.nextRestartAt
+    ? Math.max(0, Math.ceil((serverProcess.nextRestartAt - Date.now()) / 1000))
+    : 0;
+  checks.push({
+    id: 'server-process',
+    label: 'Serverprozess',
+    status: !serverProcess.managed
+      ? 'warn'
+      : serverProcess.state === 'running'
+        ? serverProcess.restarts
+          ? 'warn'
+          : 'ok'
+        : serverProcess.state === 'starting' || serverProcess.state === 'restarting'
+          ? 'warn'
+          : 'fail',
+    detail: serverProcess.managed
+      ? `${serverStateText[serverProcess.state] || serverProcess.state} · PID ${serverProcess.pid ?? '—'} · Port ${serverProcess.port ?? '—'} · ${serverProcess.restarts} Neustart${serverProcess.restarts === 1 ? '' : 'e'}`
+      : 'im Entwicklungsmodus nicht überwacht',
+    hint:
+      [
+        serverExitText,
+        restartIn ? `Neustart in ${restartIn} s.` : '',
+        serverProcess.managed
+          ? 'Bei einem Absturz startet Jarvis automatisch mit Backoff neu.'
+          : 'Die Desktop-App startet den Server im Entwicklungsmodus nicht selbst.',
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined,
   });
 
   checks.push({
@@ -1256,6 +1317,7 @@ async function collectDiagnostics() {
     logFile: diagnostics.paths().logFile,
     logDir: diagnostics.paths().logDir,
     checks,
+    serverProcess,
     usage: { elevenlabs: voiceUsage, ...(llm ? { llm } : {}) },
     errors: diagnostics.recent(25),
   };
@@ -1802,9 +1864,7 @@ if (!app.requestSingleInstanceLock()) {
     wakeEngine?.dispose();
     wakeWindow?.destroy();
     wakeWindow = null;
-    if (serverProcess) {
-      serverProcess.kill();
-      serverProcess = null;
-    }
+    serverWatchdog?.stop();
+    serverWatchdog = null;
   });
 }

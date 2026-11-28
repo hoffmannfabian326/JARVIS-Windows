@@ -260,6 +260,27 @@ export interface VoiceCapture {
   error?: string;
 }
 
+export interface ServerProcessInfo {
+  managed: boolean;
+  state: 'dev' | 'starting' | 'running' | 'restarting' | 'failed' | 'stopped';
+  pid: number | null;
+  port: number | null;
+  url: string;
+  restarts: number;
+  restartAttempt: number;
+  nextRestartAt: number | null;
+  lastExit: {
+    at: number;
+    code: number | null;
+    signal: string | null;
+    uptimeMs: number;
+    port: number | null;
+  } | null;
+  startedAt: number;
+  stderr: string[];
+  lastError: string;
+}
+
 export interface DiagnoseReport {
   at: number;
   version: string;
@@ -270,6 +291,7 @@ export interface DiagnoseReport {
   logFile: string;
   logDir: string;
   checks: DiagnoseCheck[];
+  serverProcess: ServerProcessInfo;
   errors: LoggedError[];
   usage?: {
     elevenlabs?: ElevenLabsUsage;

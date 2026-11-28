@@ -3,6 +3,7 @@ import {
   type DiagnoseCheck,
   type ElevenLabsTestResult,
   type ModelTestResult,
+  type ServerProcessInfo,
 } from './desktop';
 
 export interface ClientError {
@@ -19,6 +20,7 @@ export interface ReportSheet {
   checks: DiagnoseCheck[];
   errors: { at: number; level: string; source: string; message: string }[];
   logFile?: string;
+  serverProcess?: ServerProcessInfo;
   /** null = Desktop-App, Test noch nicht gestartet; undefined = kein Desktop. */
   voiceTest?: ElevenLabsTestResult | null;
   /** null = Desktop-App, Modelltest noch nicht gestartet; undefined = kein Desktop. */
@@ -130,6 +132,34 @@ export function formatReport(sheet: ReportSheet): string {
       lines.push(`  [${STATUS_LABEL[check.status]}] ${check.label}: ${check.detail}`);
       if (check.hint) lines.push(`         → ${check.hint}`);
     }
+  }
+
+  if (sheet.serverProcess) {
+    const server = sheet.serverProcess;
+    const stateLabel = {
+      dev: 'Entwicklungsmodus',
+      starting: 'startet',
+      running: 'läuft',
+      restarting: 'Neustart geplant',
+      failed: 'fehlgeschlagen',
+      stopped: 'beendet',
+    }[server.state] || server.state;
+    lines.push('', 'Lokaler Server');
+    lines.push(`  Zustand: ${stateLabel} · PID ${server.pid ?? '—'} · Port ${server.port ?? '—'}`);
+    lines.push(`  Neustarts: ${server.restarts}${server.restartAttempt ? ` · Versuch ${server.restartAttempt}` : ''}`);
+    if (server.nextRestartAt) {
+      lines.push(`  Nächster Neustart: in ${Math.max(0, Math.ceil((server.nextRestartAt - Date.now()) / 1000))} s`);
+    }
+    if (server.lastExit) {
+      const exit = server.lastExit;
+      const at = new Date(exit.at).toLocaleString('de-DE', { hour12: false });
+      lines.push(
+        `  Zuletzt beendet: ${at} · Code ${exit.code ?? '—'}${exit.signal ? ` · ${exit.signal}` : ''} · Laufzeit ${Math.max(0, Math.round(exit.uptimeMs / 1000))} s`,
+      );
+    }
+    lines.push('  Letzte stderr-Zeilen:');
+    if (server.stderr.length === 0) lines.push('    keine Ausgabe');
+    else for (const line of server.stderr) lines.push(`    ${line}`);
   }
 
   if (sheet.voiceTest !== undefined) {
